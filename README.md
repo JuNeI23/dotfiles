@@ -203,8 +203,3 @@ redémarrage complet de Hyprland, un `hyprctl reload` ne suffit pas.**
 ## Reste à faire
 
 - Duplication sur le reste de la flotte une fois `arrakis-core` figée.
-- L'écran de verrouillage n'a pas été exercé en conditions réelles : le tester
-  reviendrait à verrouiller la session en cours. Ses couleurs sont définies avec
-  des valeurs de repli *avant* le `source` de la palette, de sorte qu'un
-  `~/.cache/wal/` vide ne puisse pas empêcher le verrouillage — mais le rendu
-  reste à valider d'un `SUPER+L`.
