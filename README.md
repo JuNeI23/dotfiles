@@ -60,10 +60,12 @@ Point d'entrée unique du thème : changer de fond d'écran change toute la pale
 | `set-wallpaper.sh --restore` | réapplique le dernier choix (lancé au démarrage de session) |
 
 Chaîne : **awww** pose le fond avec transition → **pywal16** extrait la palette →
-Hyprland, waybar et swaync sont rechargés à chaud ; kitty et rofi relisent seuls
-leurs imports `~/.cache/wal/`. Le choix est persisté dans `~/.cache/current_wallpaper`.
+**`gen-theme.py`** en dérive les formats que pywal ne sait pas produire →
+Hyprland, waybar, swaync et les applications GTK sont rechargés à chaud ; kitty et
+rofi relisent seuls leurs imports `~/.cache/wal/`. Le choix est persisté dans
+`~/.cache/current_wallpaper`.
 
-Deux points à connaître :
+Trois points à connaître :
 
 - Le daemon s'appelle **`awww-daemon`**, pas `swww-daemon`. `swww` a été renommé en
   `awww` fin 2025 ; le paquet Arch `awww` *remplace* `swww` et les anciens noms de
@@ -71,6 +73,44 @@ Deux points à connaître :
 - Le backend pywal est forcé sur **`colorthief`** (surchargeable via `WAL_BACKEND`).
   Le défaut de pywal (`wal`, basé sur imagemagick) plante en `IndexError` sur les
   images à faible variété chromatique, dont le wallpaper par défaut.
+- Les applications Qt ne relisent leur palette qu'au démarrage : une fenêtre déjà
+  ouverte gardera ses anciennes couleurs.
+
+### Theming GTK / Qt / hyprlock (`gen-theme.py`)
+
+Les templates pywal ne savent que substituer, jamais choisir. Or **l'accent ne
+peut pas être un indice fixe de la palette** : selon le wallpaper, `color5` sort
+tantôt en rouge vif (`#b92204`), tantôt en gris-bleu terne (`#84848a`).
+`gen-theme.py` classe donc les couleurs 1 à 6 par vivacité (saturation × valeur)
+et retient la plus haute. Il calcule aussi la couleur du texte posé sur l'accent
+— quasi-noir ou blanc selon la luminance, seuil WCAG à 0,179 — parce qu'un blanc
+systématique tombait à 3,3:1 de contraste sur les teintes sableuses.
+
+Il écrit trois fichiers dans `~/.cache/wal/` : `colors-gtk.css`,
+`colors-qt6ct.conf` et `colors-hyprlock.conf`.
+
+**Graphite-Dark n'est plus utilisé pour GTK.** Le thème code ses couleurs en dur
+dans ses règles au lieu de les dériver des couleurs nommées de libadwaita :
+redéfinir `accent_bg_color` se chargeait sans la moindre erreur et ne peignait
+rien. Sur la base libadwaita nue, ces mêmes noms pilotent réellement le rendu.
+Le compromis est assumé : on renonce au style Graphite pour que les applications
+suivent vraiment le fond d'écran. Le retour en arrière est documenté en tête de
+`common/gtk-4.0/gtk.css`.
+
+En GTK3 il n'y a pas de libadwaita, et `@define-color` ne franchit pas les
+frontières de fournisseur CSS : redéfinir un nom dans la feuille utilisateur
+n'atteint pas les règles d'Adwaita. `common/gtk-3.0/gtk.css` écrit donc des
+règles explicites, limitées aux endroits où la couleur se voit — fond,
+sélection, accent, champs de saisie.
+
+Deux réglages qui ne sont pas des fichiers, donc non versionnables :
+
+- `color-scheme = prefer-dark` dans dconf. **C'est lui, et non `gtk-theme-name`,
+  qui déclenche le mode sombre de libadwaita en GTK4.** `install.sh` le vérifie
+  et affiche la commande sans l'exécuter.
+- `qt6ct.conf` contient le seul chemin absolu du repo (`color_scheme_path`) :
+  qt6ct n'expand ni `~` ni les variables. À adapter si le nom d'utilisateur
+  change d'une machine à l'autre.
 
 ### Barre et panneaux de réglage
 
@@ -162,8 +202,9 @@ redémarrage complet de Hyprland, un `hyprctl reload` ne suffit pas.**
 
 ## Reste à faire
 
-- **Theming GTK/Qt piloté par le wallpaper.** Obstacle connu :
-  `~/.config/gtk-4.0/` n'est qu'une ferme de liens vers `~/.themes/Graphite-Dark`,
-  et GTK charge ce CSS en priorité `USER (800)`, au-dessus de tout CSS applicatif.
-  Ce dossier n'est volontairement pas versionné tant que le sujet n'est pas tranché.
 - Duplication sur le reste de la flotte une fois `arrakis-core` figée.
+- L'écran de verrouillage n'a pas été exercé en conditions réelles : le tester
+  reviendrait à verrouiller la session en cours. Ses couleurs sont définies avec
+  des valeurs de repli *avant* le `source` de la palette, de sorte qu'un
+  `~/.cache/wal/` vide ne puisse pas empêcher le verrouillage — mais le rendu
+  reste à valider d'un `SUPER+L`.

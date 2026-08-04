@@ -62,6 +62,9 @@ LINKS=(
     "common/wal:$HOME/.config/wal"
     "common/swaync:$HOME/.config/swaync"
     "common/gtk-3.0:$HOME/.config/gtk-3.0"
+    # gtk-4.0 était une ferme de liens posée par l'installateur de Graphite.
+    # On reprend la main dessus : voir l'en-tête de common/gtk-4.0/gtk.css.
+    "common/gtk-4.0:$HOME/.config/gtk-4.0"
     "common/qt6ct:$HOME/.config/qt6ct"
     "common/zsh/.zshrc:$HOME/.zshrc"
     # Partie spécifique à la machine. hyprland.conf source
@@ -169,6 +172,28 @@ if ((${#non_exec[@]})); then
     done
 else
     ok "tous exécutables"
+fi
+
+# --- Réglages de session --------------------------------------------------
+#
+# Ces valeurs vivent dans dconf, pas dans un fichier versionnable. Le script les
+# signale sans les écrire, dans le même esprit que la vérification des paquets :
+# il dit quoi faire, il ne décide pas à ta place.
+
+title "Réglages de session"
+if command -v gsettings >/dev/null; then
+    scheme=$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)
+    if [[ "$scheme" == "'prefer-dark'" ]]; then
+        ok "color-scheme = prefer-dark"
+    else
+        warn "color-scheme = ${scheme:-inconnu}"
+        note "En GTK4, c'est ce réglage — et non gtk-theme-name — qui déclenche"
+        note "le mode sombre de libadwaita. Sans lui, les applications s'affichent"
+        note "en clair malgré la palette."
+        note "gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
+    fi
+else
+    note "gsettings absent, vérification du mode sombre ignorée"
 fi
 
 # --- Bilan ----------------------------------------------------------------
