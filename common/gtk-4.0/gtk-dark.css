@@ -1,0 +1,4 @@
+/* Variante sombre lue par GTK4 quand AdwStyleManager est en `prefer-dark`.
+ * La feuille principale est déjà sombre — elle dérive du fond d'écran, qui
+ * l'est toujours — donc on s'y renvoie plutôt que de dupliquer le mappage. */
+@import url("gtk.css");

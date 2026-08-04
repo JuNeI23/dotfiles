@@ -1,0 +1,112 @@
+/* Feuille de style GTK3 — couleurs pilotées par le wallpaper.
+ *
+ * GTK3 n'a pas de libadwaita : la base est Adwaita, intégrée à GTK.
+ *
+ * Piège vérifié à l'image : redéfinir `theme_selected_bg_color` ici ne change
+ * rien. `@define-color` ne franchit pas les frontières de fournisseur CSS —
+ * Adwaita résout ses propres noms dans son propre fichier, chargé séparément,
+ * et notre feuille utilisateur ne l'atteint pas. Le bouton d'accent restait
+ * blanc et la ligne sélectionnée grise.
+ *
+ * On écrit donc des règles explicites, volontairement limitées aux endroits
+ * où la couleur se voit vraiment : fond, sélection, accent, champs de saisie.
+ * Chercher l'exhaustivité ici serait réécrire Adwaita — fragile, et à refaire
+ * à chaque version de GTK.
+ *
+ * Le chemin est relatif à ~/.config/gtk-3.0/ : voir la note dans gtk-4.0/gtk.css.
+ */
+
+@import url("../../.cache/wal/colors-gtk.css");
+
+/* Les noms restent définis : certaines applications les consultent
+ * directement, et ils gardent les règles ci-dessous lisibles. */
+@define-color theme_bg_color   @wal_bg;
+@define-color theme_fg_color   @wal_fg;
+@define-color theme_base_color mix(@wal_bg, @wal_fg, 0.03);
+@define-color theme_text_color @wal_fg;
+@define-color theme_selected_bg_color @wal_accent;
+@define-color theme_selected_fg_color @wal_accent_fg;
+@define-color borders mix(@wal_bg, @wal_fg, 0.16);
+
+/* --- Fonds --------------------------------------------------------------- */
+window,
+.background,
+dialog,
+popover.background,
+messagedialog .response-area > button {
+    background-color: @wal_bg;
+    color: @wal_fg;
+}
+
+headerbar,
+.titlebar {
+    background-image: none;
+    background-color: mix(@wal_bg, @wal_fg, 0.07);
+    color: @wal_fg;
+    border-color: @borders;
+}
+
+/* Zones de contenu : listes, vues, arbres. Légèrement remontées pour se
+ * détacher du fond de fenêtre, qui est très sombre. */
+.view,
+list,
+treeview.view,
+textview text {
+    background-color: mix(@wal_bg, @wal_fg, 0.03);
+    color: @wal_fg;
+}
+
+/* --- Sélection ----------------------------------------------------------- */
+/* @wal_accent_fg est calculée par gen-theme.py selon la clarté de l'accent :
+ * quasi-noir sur un accent clair, blanc sur un accent sombre. */
+:selected,
+:selected:focus,
+list row:selected,
+treeview.view:selected,
+menuitem:hover,
+selection {
+    background-color: @wal_accent;
+    color: @wal_accent_fg;
+}
+
+/* --- Accent -------------------------------------------------------------- */
+button.suggested-action {
+    background-image: none;
+    background-color: @wal_accent;
+    color: @wal_accent_fg;
+    border-color: shade(@wal_accent, 0.8);
+}
+
+button.suggested-action:hover  { background-color: shade(@wal_accent, 1.15); }
+button.suggested-action:active { background-color: shade(@wal_accent, 0.85); }
+
+checkbutton check:checked,
+radiobutton radio:checked,
+switch:checked {
+    background-color: @wal_accent;
+    border-color: shade(@wal_accent, 0.8);
+}
+
+progressbar progress,
+levelbar block.filled,
+scale highlight {
+    background-color: @wal_accent;
+}
+
+/* --- Champs de saisie ---------------------------------------------------- */
+entry,
+spinbutton:not(.vertical) {
+    background-image: none;
+    background-color: mix(@wal_bg, @wal_fg, 0.06);
+    color: @wal_fg;
+    border-color: @borders;
+}
+
+entry:focus-within {
+    border-color: @wal_accent;
+}
+
+entry placeholder,
+label.dim-label {
+    color: @wal_dim;
+}

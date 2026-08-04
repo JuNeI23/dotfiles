@@ -1,0 +1,70 @@
+/* Feuille de style GTK4 / libadwaita — couleurs pilotées par le wallpaper.
+ *
+ * Pourquoi ce fichier existe
+ * --------------------------
+ * GTK4 ignore `gtk-theme-name` pour les applications libadwaita : le seul point
+ * d'entrée est ~/.config/gtk-4.0/gtk.css, chargé en priorité USER (800). C'est
+ * pourquoi l'installateur de Graphite y déposait un lien vers sa propre feuille.
+ *
+ * Pourquoi Graphite n'est plus importé
+ * ------------------------------------
+ * Graphite écrit ses couleurs en dur dans ses règles au lieu de les dériver des
+ * couleurs nommées de libadwaita. Redéfinir `accent_bg_color` se charge donc
+ * sans la moindre erreur — et ne peint rien, puisque aucune règle du thème n'y
+ * fait appel. Vérifié à l'image : bouton d'accent resté blanc.
+ * Sur la base libadwaita nue, en revanche, ces mêmes noms pilotent réellement
+ * le rendu. C'est le compromis retenu : on renonce au style Graphite pour que
+ * les applications suivent vraiment le fond d'écran.
+ *
+ * Pour revenir à Graphite : rétablir
+ *   @import url("../../.themes/Graphite-Dark/gtk-4.0/gtk.css");
+ * en première ligne, en sachant que les surcharges ci-dessous redeviendront
+ * décoratives.
+ *
+ * Le chemin est relatif à ~/.config/gtk-4.0/, jamais absolu : le repo est
+ * déployé par lien symbolique et doit rester valable quel que soit le nom
+ * d'utilisateur de la machine.
+ */
+
+@import url("../../.cache/wal/colors-gtk.css");
+
+/* --- Accent -------------------------------------------------------------
+ * @wal_accent_fg n'est pas une couleur de la palette : gen-theme.py la calcule
+ * en comparant les contrastes, et renvoie du quasi-noir sur un accent clair,
+ * du blanc sur un accent sombre. Une couleur de texte fixe donnait des
+ * libellés illisibles sur les wallpapers aux teintes sableuses.
+ */
+@define-color accent_bg_color @wal_accent;
+@define-color accent_color    @wal_accent;
+@define-color accent_fg_color @wal_accent_fg;
+
+/* --- Surfaces -----------------------------------------------------------
+ * Les palettes pywal sont très sombres et très plates : utiliser `background`
+ * partout donnerait une interface où rien ne se détache. On échelonne donc
+ * les plans avec mix(), en remontant progressivement vers la couleur du texte.
+ */
+@define-color window_bg_color    @wal_bg;
+@define-color window_fg_color    @wal_fg;
+@define-color view_bg_color      mix(@wal_bg, @wal_fg, 0.03);
+@define-color view_fg_color      @wal_fg;
+@define-color headerbar_bg_color mix(@wal_bg, @wal_fg, 0.07);
+@define-color headerbar_fg_color @wal_fg;
+@define-color popover_bg_color   mix(@wal_bg, @wal_fg, 0.09);
+@define-color popover_fg_color   @wal_fg;
+@define-color dialog_bg_color    mix(@wal_bg, @wal_fg, 0.07);
+@define-color dialog_fg_color    @wal_fg;
+@define-color card_bg_color      mix(@wal_bg, @wal_fg, 0.06);
+@define-color card_fg_color      @wal_fg;
+@define-color sidebar_bg_color   mix(@wal_bg, @wal_fg, 0.04);
+@define-color sidebar_fg_color   @wal_fg;
+
+@define-color theme_bg_color     @wal_bg;
+@define-color theme_fg_color     @wal_fg;
+@define-color theme_base_color   mix(@wal_bg, @wal_fg, 0.03);
+@define-color theme_text_color   @wal_fg;
+@define-color theme_selected_bg_color @wal_accent;
+@define-color theme_selected_fg_color @wal_accent_fg;
+
+@define-color borders            mix(@wal_bg, @wal_fg, 0.16);
+@define-color insensitive_fg_color @wal_dim;
+@define-color placeholder_text_color @wal_dim;
