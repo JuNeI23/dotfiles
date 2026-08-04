@@ -1,0 +1,166 @@
+* {{
+    active-background: {color2};
+    active-foreground: {color14};
+    normal-background: @background;
+    normal-foreground: {color14};
+    urgent-background: {color9};
+    urgent-foreground: {color14};
+
+    alternate-active-background: @background;
+    alternate-active-foreground: {color14};
+    alternate-normal-background: @background;
+    alternate-normal-foreground: {color14};
+    alternate-urgent-background: {color9};
+    alternate-urgent-foreground: {color14};
+
+    selected-active-background: {color1};
+    selected-active-foreground: @foreground;
+    selected-normal-background: {color2};
+    selected-normal-foreground: @foreground;
+    selected-urgent-background: {color3};
+    selected-urgent-foreground: @foreground;
+
+    background-color: @background;
+    background: {background};
+    foreground: {color14};
+    border-color: @background;
+    spacing: 2;
+}}
+
+#window {{
+    background-color: @background;
+    border: 0;
+    padding: 2.5ch;
+}}
+
+#mainbox {{
+    border: 0;
+    padding: 0;
+}}
+
+#message {{
+    border: 2px 0px 0px;
+    border-color: @border-color;
+    padding: 1px;
+}}
+
+#textbox {{
+    text-color: {color14};
+}}
+
+#inputbar {{
+    children:   [ prompt,textbox-prompt-colon,entry,case-indicator ];
+}}
+
+#textbox-prompt-colon {{
+    expand: false;
+    str: ":";
+    margin: 0px 0.3em 0em 0em;
+    text-color: {color14};
+}}
+
+#listview {{
+    fixed-height: 0;
+    border: 2px 0px 0px;
+    border-color: @border-color;
+    spacing: 2px;
+    scrollbar: true;
+    padding: 2px 0px 0px;
+}}
+
+#element {{
+    border: 0;
+    padding: 1px;
+}}
+
+#element-text, element-icon {{
+    background-color: inherit;
+    text-color:       inherit;
+}}
+
+#element.normal.normal {{
+    background-color: @normal-background;
+    text-color: {color14};
+}}
+
+#element.normal.urgent {{
+    background-color: @urgent-background;
+    text-color: {color14};
+}}
+
+#element.normal.active {{
+    background-color: @active-background;
+    text-color: {color14};
+}}
+
+#element.selected.normal {{
+    background-color: @selected-normal-background;
+    text-color:  {color14};
+}}
+
+#element.selected.urgent {{
+    background-color: @selected-urgent-background;
+    text-color: {color14};
+}}
+
+#element.selected.active {{
+    background-color: @selected-active-background;
+    text-color:  {color14};
+}}
+
+#element.alternate.normal {{
+    background-color: @alternate-normal-background;
+    text-color: {color14};
+}}
+
+#element.alternate.urgent {{
+    background-color: @alternate-urgent-background;
+    text-color: {color14};
+}}
+
+#element.alternate.active {{
+    background-color: @alternate-active-background;
+    text-color: @alternate-active-foreground;
+}}
+
+#scrollbar {{
+    width: 4px;
+    border: 0;
+    handle-width: 8px;
+    padding: 0;
+}}
+
+#sidebar {{
+    border: 2px 0px 0px;
+    border-color: @border-color;
+}}
+
+#button {{
+    text-color: @normal-foreground;
+}}
+
+#button.selected {{
+    background-color: @selected-normal-background;
+    text-color: {color14};
+}}
+
+#inputbar {{
+    spacing: 0;
+    text-color: @normal-foreground;
+    padding: 1px;
+}}
+
+#case-indicator {{
+    spacing: 0;
+    text-color: @normal-foreground;
+}}
+
+#entry {{
+    spacing: 0;
+    text-color: @normal-foreground;
+}}
+
+#prompt {{
+    spacing: 0;
+    text-color: @normal-foreground;
+}}
