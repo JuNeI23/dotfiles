@@ -1,0 +1,100 @@
+{
+  "layer": "top",
+  "position": "top",
+  "margin-top": 8,
+  "spacing": 0,
+  "modules-left": [],
+  "modules-center": [
+    "custom/date",
+    "clock",
+    "network",
+    "custom/brightness",
+    "pulseaudio",
+    "battery",
+    "custom/notification",
+    "tray"
+  ],
+  "modules-right": [],
+  "network": {
+    "format-wifi": "󰤨",
+    "format-ethernet": "󰈀",
+    "format-linked": "󰤢",
+    "format-disconnected": "󰖪",
+    "tooltip": false,
+    "on-click": "nm-connection-editor"
+  },
+  "custom/brightness": {
+    "format": "󰖨",
+    "tooltip": false,
+    "on-click": "/home/duke-junei/.config/hypr/scripts/quick-panel.py brightness"
+  },
+  "pulseaudio": {
+    "format": "{icon}",
+    "format-muted": "󰝟",
+    "format-bluetooth": "{icon}",
+    "format-icons": {
+      "headphone": "󰋑",
+      "headset": "󰋑",
+      "default": [
+        "󰕿",
+        "󰖀",
+        "󰕾"
+      ]
+    },
+    "tooltip": false,
+    "scroll-step": 5,
+    "on-click": "/home/duke-junei/.config/hypr/scripts/quick-panel.py sound",
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+  },
+  "battery": {
+    "format": "{icon}<span size='x-small'> {capacity}%</span>",
+    "format-charging": "󰂄<span size='x-small'> {capacity}%</span>",
+    "format-icons": [
+      "󰁺",
+      "󰁼",
+      "󰁾",
+      "󰂀",
+      "󰂂",
+      "󰁹"
+    ],
+    "states": {
+      "warning": 30,
+      "critical": 15
+    },
+    "tooltip": false
+  },
+  "custom/date": {
+    "exec": "/home/duke-junei/.config/waybar/scripts/date.py",
+    "return-type": "json",
+    "interval": 60,
+    "tooltip": true
+  },
+  "clock": {
+    "format": "{:%H:%M}",
+    "tooltip": false
+  },
+  "custom/notification": {
+    "tooltip": false,
+    "format": "{icon}",
+    "format-icons": {
+      "notification": "󰂞",
+      "none": "󰂚",
+      "dnd-notification": "󰂛",
+      "dnd-none": "󰂛",
+      "inhibited-notification": "󰂞",
+      "inhibited-none": "󰂚",
+      "dnd-inhibited-notification": "󰂛",
+      "dnd-inhibited-none": "󰂛"
+    },
+    "return-type": "json",
+    "exec-if": "which swaync-client",
+    "exec": "swaync-client -swb",
+    "on-click": "/home/duke-junei/.config/hypr/scripts/notif-panel.sh",
+    "on-click-right": "swaync-client -d -sw",
+    "escape": true
+  },
+  "tray": {
+    "icon-size": 14,
+    "spacing": 10
+  }
+}

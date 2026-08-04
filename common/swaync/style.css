@@ -1,0 +1,290 @@
+/* Centre de contrôle & notifications.
+ *
+ * Même palette fixe que la barre (waybar/style.css) : noir profond, blanc
+ * cassé. Les deux surfaces doivent se lire comme un seul système, pas comme
+ * deux applications posées côte à côte. */
+
+@define-color surface    rgba(13, 13, 15, 0.94);
+@define-color raised     rgba(255, 255, 255, 0.06);
+@define-color raised-hi  rgba(255, 255, 255, 0.11);
+@define-color stroke     rgba(245, 245, 247, 0.10);
+@define-color text       #f5f5f7;
+@define-color text-dim   rgba(245, 245, 247, 0.55);
+@define-color accent     #f5f5f7;
+@define-color danger     #ff453a;
+
+* {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 12px;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+/* ── Bulles de notification (hors panneau) ────────────────── */
+
+.notification-row {
+    outline: none;
+    margin: 0;
+    padding: 0;
+}
+
+.notification {
+    background: transparent;
+    padding: 4px 6px;
+    margin: 0;
+}
+
+.notification-content {
+    background: @raised;
+    border: 1px solid @stroke;
+    border-radius: 16px;
+    padding: 12px;
+}
+
+.notification-default-action {
+    background: transparent;
+    border-radius: 16px;
+    padding: 0;
+    margin: 0;
+}
+
+.notification-default-action:hover {
+    background: @raised-hi;
+}
+
+.summary {
+    color: @text;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.time {
+    color: @text-dim;
+    font-size: 10px;
+}
+
+.body {
+    color: @text-dim;
+    font-size: 11px;
+}
+
+.body-image {
+    border-radius: 10px;
+    margin-top: 8px;
+}
+
+/* Bouton de fermeture d'une notification */
+.close-button {
+    background: transparent;
+    color: @text-dim;
+    border-radius: 100%;
+    margin: 6px;
+    padding: 2px;
+    min-width: 22px;
+    min-height: 22px;
+}
+
+.close-button:hover {
+    background: @danger;
+    color: @text;
+}
+
+.notification.critical .notification-content {
+    border: 1px solid @danger;
+}
+
+/* ── Centre de contrôle ───────────────────────────────────── */
+
+.control-center {
+    background: @surface;
+    border: 1px solid @stroke;
+    border-radius: 22px;
+    padding: 14px;
+}
+
+.control-center-list {
+    background: transparent;
+}
+
+.control-center-list-placeholder {
+    color: @text-dim;
+    opacity: 0.5;
+}
+
+.floating-notifications {
+    background: transparent;
+}
+
+/* ── Barre de titre ───────────────────────────────────────── */
+
+.widget-title {
+    color: @text;
+    font-size: 14px;
+    font-weight: 600;
+    margin: 4px 4px 12px 4px;
+}
+
+.widget-title > button {
+    background: @raised;
+    color: @text-dim;
+    border: none;
+    border-radius: 12px;
+    padding: 4px 12px;
+    font-size: 11px;
+}
+
+.widget-title > button:hover {
+    background: @raised-hi;
+    color: @text;
+}
+
+/* ── Ne pas déranger ──────────────────────────────────────── */
+
+.widget-dnd {
+    color: @text;
+    background: @raised;
+    border-radius: 14px;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    font-size: 12px;
+}
+
+.widget-dnd > switch {
+    background: rgba(255, 255, 255, 0.14);
+    border: none;
+    border-radius: 100px;
+    min-width: 44px;
+    min-height: 24px;
+}
+
+.widget-dnd > switch:checked {
+    background: @accent;
+}
+
+.widget-dnd > switch slider {
+    background: @text;
+    border-radius: 100px;
+    min-width: 20px;
+    min-height: 20px;
+}
+
+.widget-dnd > switch:checked slider {
+    background: #0d0d0f;
+}
+
+/* ── Jauges : volume & luminosité ─────────────────────────────
+ * C'est le cœur du panneau — le réglage fin se fait ici, ce qui
+ * permet de garder la barre réduite à des icônes. */
+
+.widget-volume,
+.widget-backlight {
+    background: @raised;
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    color: @text;
+    font-size: 15px;
+}
+
+.widget-volume trough,
+.widget-backlight trough {
+    background: rgba(255, 255, 255, 0.12);
+    border: none;
+    border-radius: 100px;
+    min-height: 6px;
+}
+
+.widget-volume highlight,
+.widget-backlight highlight {
+    background: @accent;
+    border-radius: 100px;
+    min-height: 6px;
+}
+
+.widget-volume slider,
+.widget-backlight slider {
+    background: @text;
+    border: none;
+    border-radius: 100px;
+    min-width: 14px;
+    min-height: 14px;
+    margin: -5px;
+}
+
+.widget-volume slider:hover,
+.widget-backlight slider:hover {
+    background: #ffffff;
+}
+
+/* Bouton dépliant la liste des sorties audio */
+.widget-volume > box > button {
+    background: transparent;
+    color: @text-dim;
+    border: none;
+    padding: 0 6px;
+}
+
+.widget-volume > box > button:hover {
+    color: @text;
+}
+
+.per-app-volume {
+    background: @raised;
+    border-radius: 12px;
+    padding: 4px 8px;
+    margin: 4px 0;
+}
+
+/* ── Lecteur média ────────────────────────────────────────── */
+
+.widget-mpris {
+    background: @raised;
+    border-radius: 16px;
+    padding: 12px;
+    margin-bottom: 10px;
+}
+
+.widget-mpris-player {
+    background: transparent;
+    padding: 0;
+}
+
+.widget-mpris-title {
+    color: @text;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.widget-mpris-subtitle {
+    color: @text-dim;
+    font-size: 11px;
+}
+
+.widget-mpris > box > button {
+    background: transparent;
+    color: @text-dim;
+    border-radius: 100%;
+}
+
+.widget-mpris > box > button:hover {
+    background: @raised-hi;
+    color: @text;
+}
+
+/* ── Barre de défilement ──────────────────────────────────── */
+
+scrollbar {
+    background: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    background: rgba(255, 255, 255, 0.18);
+    border: none;
+    border-radius: 100px;
+    min-width: 6px;
+}
+
+scrollbar slider:hover {
+    background: rgba(255, 255, 255, 0.3);
+}

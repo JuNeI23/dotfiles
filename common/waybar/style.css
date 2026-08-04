@@ -1,0 +1,184 @@
+/* Le fond suit le wallpaper (couleur `background` de pywal), le texte reste
+ * blanc : la barre s'accorde à l'image sans jamais perdre son contraste.
+ * Régénérée par ~/.config/hypr/scripts/set-wallpaper.sh, qui envoie ensuite
+ * SIGUSR2 à waybar pour recharger ce fichier à chaud. */
+@import '/home/duke-junei/.cache/wal/colors-waybar.css';
+
+@define-color surface   alpha(@background, 0.85);
+@define-color text      #f5f5f7;
+@define-color text-dim  rgba(245, 245, 247, 0.55);
+@define-color text-off  rgba(245, 245, 247, 0.26);
+@define-color hover     rgba(245, 245, 247, 0.10);
+
+@define-color ok        #30d158;   /* en charge */
+@define-color warn      #ffd60a;   /* batterie faible */
+@define-color danger    #ff453a;   /* batterie critique */
+
+/* ── Base ─────────────────────────────────────────────────── */
+
+* {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 11px;
+    font-weight: 500;
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    transition: background-color 180ms ease, color 180ms ease;
+}
+
+window#waybar {
+    background: transparent;
+}
+
+/* ── La pastille ──────────────────────────────────────────────
+ * Un seul îlot, centré, qui flotte au-dessus du fond. */
+
+.modules-center {
+    background: @surface;
+    border-radius: 20px;
+    padding: 0 8px;
+    min-height: 30px;
+}
+
+/* Les modules ne sont que du contenu dans la pastille : pas de fond
+ * propre, pas de bordure, juste du rythme horizontal. */
+#network,
+#custom-brightness,
+#pulseaudio,
+#battery,
+#custom-date,
+#clock,
+#custom-notification,
+#tray {
+    background: transparent;
+    color: @text-dim;
+    padding: 0 9px;
+    margin: 0;
+    border-radius: 14px;
+}
+
+/* ── Icônes ───────────────────────────────────────────────────
+ * Blanc franc : ce sont elles qui portent la lisibilité de la barre.
+ * Le gris est réservé aux textes secondaires et aux états éteints.
+ * Même font-size et même padding pour les quatre modules à glyphe,
+ * sinon leurs lignes de base ne tombent pas au même endroit. */
+
+#network,
+#custom-brightness,
+#pulseaudio,
+#battery,
+#custom-notification {
+    color: @text;
+    font-size: 15px;
+    /* Les glyphes Material Design sont dessinés bas dans leur cadre :
+     * ce décalage les recale sur la ligne médiane du texte. */
+    padding: 0 9px 2px 9px;
+}
+
+#network:hover,
+#custom-brightness:hover,
+#pulseaudio:hover,
+#custom-notification:hover,
+#battery:hover,
+#custom-date:hover,
+#clock:hover {
+    background: @hover;
+    color: @text;
+}
+
+/* ── Date + heure : un seul bloc ──────────────────────────── */
+
+#custom-date {
+    color: @text;
+    font-size: 11px;
+    font-weight: 400;
+    padding: 0 6px 0 12px;
+}
+
+#clock {
+    color: @text;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    /* Marge à droite plus large : c'est elle qui sépare le bloc date/heure
+     * du groupe d'icônes qui suit. */
+    padding: 0 16px 0 6px;
+}
+
+/* ── Batterie ─────────────────────────────────────────────── */
+
+#battery.charging {
+    color: @ok;
+}
+
+#battery.warning:not(.charging) {
+    color: @warn;
+}
+
+#battery.critical:not(.charging) {
+    color: @danger;
+    animation: blink 2s steps(2, start) infinite;
+}
+
+@keyframes blink {
+    to {
+        color: @text-dim;
+    }
+}
+
+/* ── États discrets ───────────────────────────────────────── */
+
+/* Hors ligne / son coupé : on éteint l'icône plutôt que d'ajouter un badge. */
+#network.disconnected,
+#pulseaudio.muted {
+    color: @text-off;
+}
+
+/* Notification en attente : le seul élément qui a le droit de passer
+ * en blanc pur, pour attirer l'œil sans couleur criarde. */
+#custom-notification.notification,
+#custom-notification.inhibited-notification {
+    color: @text;
+}
+
+#custom-notification.dnd-none,
+#custom-notification.dnd-notification,
+#custom-notification.dnd-inhibited-none,
+#custom-notification.dnd-inhibited-notification {
+    color: @text-off;
+}
+
+/* ── Tray ─────────────────────────────────────────────────── */
+
+#tray {
+    padding: 0 8px 0 4px;
+}
+
+#tray > .passive {
+    -gtk-icon-effect: dim;
+}
+
+#tray > .needs-attention {
+    -gtk-icon-effect: highlight;
+}
+
+#tray menu {
+    background: @surface;
+    color: @text;
+}
+
+/* ── Infobulles ───────────────────────────────────────────── */
+
+tooltip {
+    background: rgba(13, 13, 15, 0.97);
+    border-radius: 12px;
+    border: 1px solid rgba(245, 245, 247, 0.12);
+}
+
+tooltip label {
+    color: @text;
+    padding: 6px 4px;
+    font-size: 11px;
+}
