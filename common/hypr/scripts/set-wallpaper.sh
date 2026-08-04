@@ -91,6 +91,10 @@ fi
 wal -i "$WALLPAPER" -n -q --backend "$BACKEND" \
     || die "pywal a échoué sur cette image (backend $BACKEND)"
 
+# pywal ne sait produire que des substitutions. Les cibles GTK, Qt et hyprlock
+# demandent en plus de *choisir* une couleur d'accent — voir l'en-tête du script.
+"$(dirname "$0")/gen-theme.py" || die "génération du thème GTK/Qt/hyprlock échouée"
+
 echo "$WALLPAPER" > "$STATE_FILE"
 
 # --- Rechargement des consommateurs de la palette -------------------------
@@ -104,8 +108,18 @@ pkill -SIGUSR2 waybar 2>/dev/null || true
 # Centre de notifications : recharge sa CSS
 command -v swaync-client >/dev/null && swaync-client -rs >/dev/null 2>&1 || true
 
+# Applications GTK : elles surveillent ~/.config/gtk-*/gtk.css, mais pas les
+# fichiers que celui-ci importe. C'est justement l'import (~/.cache/wal/) qui
+# vient de changer, donc rien ne se déclencherait. On touche les feuilles pour
+# réveiller le moniteur de fichiers.
+touch -c ~/.config/gtk-3.0/gtk.css ~/.config/gtk-4.0/gtk.css 2>/dev/null || true
+
 # kitty et rofi n'ont rien à faire : kitty surveille ses fichiers inclus
 # (auto_reload_config) et rofi relit son thème à chaque ouverture.
+#
+# Les applications Qt ne relisent leur palette qu'au démarrage : qt6ct pointe
+# vers ~/.cache/wal/colors-qt6ct.conf, mais une fenêtre déjà ouverte gardera
+# ses anciennes couleurs jusqu'à sa prochaine exécution.
 
 command -v notify-send >/dev/null && \
     notify-send -i "$WALLPAPER" "Thème mis à jour" "$(basename "$WALLPAPER")"
