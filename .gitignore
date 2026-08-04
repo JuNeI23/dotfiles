@@ -1,0 +1,7 @@
+# Caches Python générés par quick-panel.py / date.py à l'exécution
+__pycache__/
+*.pyc
+
+# Sauvegardes produites par install.sh (elles vivent dans $HOME, jamais ici,
+# mais on se protège d'un déplacement malencontreux)
+.dotfiles-backup/
