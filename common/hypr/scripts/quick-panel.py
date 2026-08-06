@@ -109,11 +109,18 @@ if _PRELOAD not in os.environ.get("LD_PRELOAD", "") and os.path.exists(_PRELOAD)
     )
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
+import re  # noqa: E402
 import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gtk4LayerShell", "1.0")
-from gi.repository import Gtk, Gdk, GLib, Gtk4LayerShell as LayerShell  # noqa: E402
+from gi.repository import (  # noqa: E402
+    Gtk,
+    Gdk,
+    GLib,
+    Pango,
+    Gtk4LayerShell as LayerShell,
+)
 
 WAL_COLORS = Path.home() / ".cache/wal/colors-waybar.css"
 
@@ -154,6 +161,9 @@ ICON_MUTE = "\U000f075f"
 ICON_MIC = "\U000f036c"
 ICON_MIC_MUTE = "\U000f036d"
 ICON_SUN = "\U000f05a8"                                  # white-balance-sunny
+ICON_CHEVRON_DOWN = "\U000f0140"
+ICON_CHEVRON_UP = "\U000f0143"
+ICON_DOT = "\U000f09de"                                  # circle-medium
 
 # Repli si pywal n'a jamais tourné.
 FALLBACK_COLORS = """
@@ -266,6 +276,77 @@ button.icon:hover {
     background-color: alpha(#f5f5f7, 0.11);
     border-radius: 8px;
 }
+
+/* --- Sélecteur de périphériques ------------------------------------- */
+
+button.chevron,
+button.chevron:focus,
+button.chevron:active {
+    background: none;
+    background-image: none;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    /* Marge négative pour absorber l'espacement du conteneur : la poignée de
+       dépliage doit coûter le moins de hauteur possible au repos, c'est l'état
+       dans lequel le panneau passe l'essentiel de son temps. */
+    padding: 0;
+    margin-top: -2px;
+    min-height: 9px;
+}
+
+button.chevron:hover {
+    background-color: alpha(#f5f5f7, 0.08);
+    border-radius: 6px;
+}
+
+.chevron-glyph {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 10px;
+    color: alpha(#f5f5f7, 0.40);
+}
+
+button.device,
+button.device:focus,
+button.device:active {
+    background: none;
+    background-image: none;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    padding: 0 4px;
+    min-height: 19px;
+}
+
+button.device:hover {
+    background-color: alpha(#f5f5f7, 0.11);
+    border-radius: 6px;
+}
+
+/* Le périphérique courant se signale par un point, pas par un aplat de
+   couleur : la liste doit rester lisible quelle que soit la palette. */
+.device-dot {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 9px;
+    color: #f5f5f7;
+    min-width: 10px;
+}
+
+.device-name {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 10px;
+    color: alpha(#f5f5f7, 0.62);
+}
+
+.device-name.current {
+    color: #f5f5f7;
+}
+
+.device-sep {
+    background-color: alpha(#f5f5f7, 0.10);
+    min-height: 1px;
+    margin: 3px 8px;
+}
 """
 
 
@@ -285,6 +366,57 @@ def backlight_device() -> str:
         return sorted(p.name for p in Path("/sys/class/backlight").iterdir())[0]
     except (OSError, IndexError):
         return ""
+
+
+# Une ligne de périphérique dans `wpctl status` :
+#   │  *   58. Ryzen HD Audio Controller Stéréo analogique [vol: 0.45 MUTED]
+# L'astérisque marque le périphérique par défaut. Le nom court jusqu'au bloc
+# [vol: ...], qu'on écarte — le niveau est déjà donné par la jauge au-dessus.
+_DEVICE_RE = re.compile(r"(?P<default>\*)?\s*(?P<id>\d+)\.\s+(?P<name>.*?)\s*\[vol:")
+
+
+def list_devices(section: str) -> list[tuple[int, str, bool]]:
+    """Périphériques d'une section de `wpctl status` : (id, nom, par défaut).
+
+    `section` vaut "Sinks" (sorties) ou "Sources" (entrées).
+
+    On analyse la sortie texte plutôt que d'interroger PipeWire directement :
+    wpctl est déjà utilisé partout ailleurs dans ce script, et ajouter une
+    dépendance à pw-cli ou au module Python de PipeWire pour lister deux
+    lignes serait disproportionné."""
+    devices: list[tuple[int, str, bool]] = []
+    in_audio = False
+    inside = False
+
+    for line in run("wpctl", "status").splitlines():
+        # Les en-têtes de premier niveau — Audio, Video, Settings — commencent
+        # en colonne zéro. Il faut s'y limiter : la section Video possède elle
+        # aussi des « Sinks: », et ses caméras se seraient retrouvées dans la
+        # liste des sorties audio.
+        if line and not line[0].isspace():
+            in_audio = line.strip() == "Audio"
+            inside = False
+            continue
+        if not in_audio:
+            continue
+
+        # Les caractères de filet servent l'affichage, pas la structure.
+        text = line.strip(" │├└─\t")
+        if text.endswith(":"):
+            inside = text[:-1] == section
+            continue
+        if not inside:
+            continue
+        match = _DEVICE_RE.match(text)
+        if match:
+            devices.append(
+                (
+                    int(match["id"]),
+                    match["name"],
+                    match["default"] is not None,
+                )
+            )
+    return devices
 
 
 # ── Sources de données ────────────────────────────────────────────────
@@ -482,6 +614,103 @@ class SliderRow(Gtk.Box):
         self.refresh()
 
 
+# ── Sélecteur de périphériques ────────────────────────────────────────
+
+
+class DeviceSelector(Gtk.Box):
+    """Liste dépliable des sorties puis des entrées audio.
+
+    Repliée par défaut : le panneau doit rester compact, et changer de
+    périphérique est un geste rare comparé au réglage du volume."""
+
+    def __init__(self, on_change):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.on_change = on_change
+
+        self.glyph = Gtk.Label(label=ICON_CHEVRON_DOWN)
+        self.glyph.add_css_class("chevron-glyph")
+
+        self.toggle = Gtk.Button(child=self.glyph)
+        self.toggle.add_css_class("flat")
+        self.toggle.add_css_class("chevron")
+        self.toggle.connect("clicked", self.on_toggle)
+
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        self.revealer = Gtk.Revealer(child=self.list)
+        self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.revealer.set_transition_duration(ANIM_MS)
+
+        self.append(self.toggle)
+        self.append(self.revealer)
+
+    # -- Dépliage ---------------------------------------------------------
+
+    def on_toggle(self, _button: Gtk.Button) -> None:
+        self.set_expanded(not self.revealer.get_reveal_child())
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded:
+            # Reconstruit à chaque ouverture : brancher un casque ajoute une
+            # sortie, la débrancher la retire. Une liste mise en cache serait
+            # fausse au moment précis où on en a besoin.
+            self.rebuild()
+        self.revealer.set_reveal_child(expanded)
+        self.glyph.set_text(ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN)
+
+    def rebuild(self) -> None:
+        while (child := self.list.get_first_child()) is not None:
+            self.list.remove(child)
+
+        sinks = list_devices("Sinks")
+        sources = list_devices("Sources")
+
+        for device in sinks:
+            self.list.append(self.make_row(*device))
+
+        # Un simple filet entre sorties et entrées : l'ordre des deux jauges
+        # au-dessus dit déjà laquelle est laquelle, un libellé serait du bruit.
+        if sinks and sources:
+            separator = Gtk.Separator()
+            separator.add_css_class("device-sep")
+            self.list.append(separator)
+
+        for device in sources:
+            self.list.append(self.make_row(*device))
+
+    def make_row(self, device_id: int, name: str, is_default: bool) -> Gtk.Button:
+        dot = Gtk.Label(label=ICON_DOT if is_default else "")
+        dot.add_css_class("device-dot")
+
+        label = Gtk.Label(label=name, xalign=0.0)
+        label.add_css_class("device-name")
+        if is_default:
+            label.add_css_class("current")
+        # Troncature au milieu, pas à la fin : les noms PipeWire partagent
+        # souvent le même début — le contrôleur — et ne se distinguent qu'à la
+        # fin (« Stéréo analogique » contre « HDMI »). Couper la fin masquerait
+        # précisément l'information utile.
+        label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        label.set_hexpand(True)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        content.append(dot)
+        content.append(label)
+
+        button = Gtk.Button(child=content)
+        button.add_css_class("flat")
+        button.add_css_class("device")
+        button.connect("clicked", lambda _b, i=device_id: self.select(i))
+        return button
+
+    def select(self, device_id: int) -> None:
+        run("wpctl", "set-default", str(device_id))
+        self.rebuild()
+        # Les jauges visent @DEFAULT_AUDIO_SINK@ : elles suivent le nouveau
+        # périphérique, mais il faut relire son niveau, qui lui est propre.
+        self.on_change()
+
+
 # ── Application ───────────────────────────────────────────────────────
 
 
@@ -495,6 +724,7 @@ class QuickPanel(Gtk.Application):
         self.sync_timer = 0
         self.entered = False
         self.osd_rows: dict = {}
+        self.selector = None
 
     def do_activate(self) -> None:
         # hold() : sans ça, GTK quitte dès que la fenêtre est cachée, et le
@@ -531,7 +761,6 @@ class QuickPanel(Gtk.Application):
                 SliderRow(AudioControl(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE)),
             ]
             width = 240
-            # Emplacement réservé au sélecteur entrée/sortie (pas encore implémenté).
         elif self.is_osd:
             # Les trois contrôles sont construits d'avance et une seule ligne
             # est visible à la fois : reconstruire le widget à chaque appui
@@ -556,6 +785,10 @@ class QuickPanel(Gtk.Application):
 
         for row in self.rows:
             box.append(row)
+
+        if self.mode == "sound":
+            self.selector = DeviceSelector(self.sync)
+            box.append(self.selector)
 
         self.win.set_child(box)
         self.win.set_default_size(width, -1)
@@ -640,6 +873,11 @@ class QuickPanel(Gtk.Application):
         if self.sync_timer:
             GLib.source_remove(self.sync_timer)
             self.sync_timer = 0
+        # Replié à la fermeture : le panneau doit toujours se rouvrir compact,
+        # sinon un dépliage oublié dicte la taille de toutes les ouvertures
+        # suivantes.
+        if self.selector:
+            self.selector.set_expanded(False)
         self.win.set_visible(False)
 
     def on_signal(self) -> bool:

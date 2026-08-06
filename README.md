@@ -124,6 +124,15 @@ l'ouverture de ~500 ms à ~70 ms. Ils se referment seuls quand la souris en sort
 `notif-panel.sh` applique le même comportement au centre swaync, qui n'expose
 aucune option native pour ça.
 
+Le panneau son cache un chevron qui déplie la liste des sorties puis des
+entrées : 74 px replié, 119 px déplié. La liste est reconstruite à chaque
+ouverture — brancher un casque ajoute une sortie, la débrancher la retire, et
+une liste mise en cache serait fausse au moment précis où elle sert. Le
+périphérique courant se signale par un point plutôt que par un aplat, pour
+rester lisible quelle que soit la palette, et les noms sont tronqués **au
+milieu** : les descriptions PipeWire partagent souvent le même début et ne se
+distinguent qu'à la fin (« Stéréo analogique » contre « HDMI »).
+
 ### Retour visuel des touches (OSD)
 
 Les touches volume, micro et luminosité affichent le niveau atteint en bas de
