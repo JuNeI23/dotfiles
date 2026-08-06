@@ -177,9 +177,12 @@ window.quick-panel {
 }
 
 .panel {
-    /* Fond repris du wallpaper via pywal, comme la pastille de waybar. */
+    /* Fond repris du wallpaper via pywal, comme la pastille de waybar.
+     *
+     * Sans bordure : le liseré clair d'un pixel dessinait un contour net qui
+     * jurait avec la pastille de la barre, qui n'en a pas. La surface se
+     * détache par son fond et son arrondi, pas par un trait. */
     background: alpha(@background, 0.88);
-    border: 1px solid alpha(#f5f5f7, 0.10);
     border-radius: 14px;
     padding: 6px 12px;
 }
@@ -287,12 +290,11 @@ button.chevron:active {
     border: none;
     outline: none;
     box-shadow: none;
-    /* Marge négative pour absorber l'espacement du conteneur : la poignée de
-       dépliage doit coûter le moins de hauteur possible au repos, c'est l'état
-       dans lequel le panneau passe l'essentiel de son temps. */
-    padding: 0;
-    margin-top: -2px;
-    min-height: 9px;
+    /* Le chevron vit désormais au bout de sa ligne, à la place du pourcentage :
+       il ne coûte plus aucune hauteur, seulement quelques pixels de largeur. */
+    padding: 0 1px;
+    min-width: 14px;
+    min-height: 16px;
 }
 
 button.chevron:hover {
@@ -340,12 +342,6 @@ button.device:hover {
 
 .device-name.current {
     color: #f5f5f7;
-}
-
-.device-sep {
-    background-color: alpha(#f5f5f7, 0.10);
-    min-height: 1px;
-    margin: 3px 8px;
 }
 """
 
@@ -477,7 +473,14 @@ class BacklightControl:
 class SliderRow(Gtk.Box):
     """Une ligne : icône (cliquable si le contrôle le permet) + jauge + valeur."""
 
-    def __init__(self, control, mutable: bool = True, interactive: bool = True):
+    def __init__(
+        self,
+        control,
+        mutable: bool = True,
+        interactive: bool = True,
+        show_value: bool = True,
+        trailing: Gtk.Widget | None = None,
+    ):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.control = control
         self._syncing = False
@@ -519,7 +522,13 @@ class SliderRow(Gtk.Box):
 
         self.append(widget)
         self.append(self.scale)
-        self.append(self.value)
+        # Le pourcentage n'est gardé que pour l'OSD, où il est l'information
+        # elle-même. Dans un panneau, la position de la jauge le dit déjà et le
+        # chiffre n'ajoute que du bruit.
+        if show_value:
+            self.append(self.value)
+        if trailing is not None:
+            self.append(trailing)
         # Hauteur de ligne imposée : laissée libre, GTK réserve la place de la
         # poignée au-dessus et en dessous du rail et double la hauteur utile.
         self.set_size_request(-1, 22)
@@ -614,17 +623,22 @@ class SliderRow(Gtk.Box):
         self.refresh()
 
 
-# ── Sélecteur de périphériques ────────────────────────────────────────
+# ── Ligne audio : jauge + périphériques ───────────────────────────────
 
 
-class DeviceSelector(Gtk.Box):
-    """Liste dépliable des sorties puis des entrées audio.
+class AudioRow(Gtk.Box):
+    """Une jauge audio et, dépliable sous elle, la liste des périphériques
+    de son type.
 
-    Repliée par défaut : le panneau doit rester compact, et changer de
-    périphérique est un geste rare comparé au réglage du volume."""
+    Un sélecteur par ligne plutôt qu'un seul en bas du panneau : le lien entre
+    la jauge et la liste qu'elle commande devient immédiat, et le chevron
+    occupe la place laissée libre par le pourcentage — donc zéro hauteur en
+    plus au repos."""
 
-    def __init__(self, on_change):
+    def __init__(self, target: str, icons: list[str], off_icon: str,
+                 section: str, on_change):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.section = section
         self.on_change = on_change
 
         self.glyph = Gtk.Label(label=ICON_CHEVRON_DOWN)
@@ -635,14 +649,23 @@ class DeviceSelector(Gtk.Box):
         self.toggle.add_css_class("chevron")
         self.toggle.connect("clicked", self.on_toggle)
 
+        self.slider = SliderRow(
+            AudioControl(target, icons, off_icon),
+            show_value=False,
+            trailing=self.toggle,
+        )
+
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         self.revealer = Gtk.Revealer(child=self.list)
         self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.revealer.set_transition_duration(ANIM_MS)
 
-        self.append(self.toggle)
+        self.append(self.slider)
         self.append(self.revealer)
+
+    def refresh(self) -> None:
+        self.slider.refresh()
 
     # -- Dépliage ---------------------------------------------------------
 
@@ -661,21 +684,7 @@ class DeviceSelector(Gtk.Box):
     def rebuild(self) -> None:
         while (child := self.list.get_first_child()) is not None:
             self.list.remove(child)
-
-        sinks = list_devices("Sinks")
-        sources = list_devices("Sources")
-
-        for device in sinks:
-            self.list.append(self.make_row(*device))
-
-        # Un simple filet entre sorties et entrées : l'ordre des deux jauges
-        # au-dessus dit déjà laquelle est laquelle, un libellé serait du bruit.
-        if sinks and sources:
-            separator = Gtk.Separator()
-            separator.add_css_class("device-sep")
-            self.list.append(separator)
-
-        for device in sources:
+        for device in list_devices(self.section):
             self.list.append(self.make_row(*device))
 
     def make_row(self, device_id: int, name: str, is_default: bool) -> Gtk.Button:
@@ -706,7 +715,7 @@ class DeviceSelector(Gtk.Box):
     def select(self, device_id: int) -> None:
         run("wpctl", "set-default", str(device_id))
         self.rebuild()
-        # Les jauges visent @DEFAULT_AUDIO_SINK@ : elles suivent le nouveau
+        # La jauge vise @DEFAULT_AUDIO_SINK@ : elle suit le nouveau
         # périphérique, mais il faut relire son niveau, qui lui est propre.
         self.on_change()
 
@@ -724,7 +733,7 @@ class QuickPanel(Gtk.Application):
         self.sync_timer = 0
         self.entered = False
         self.osd_rows: dict = {}
-        self.selector = None
+        self.rows: list = []
 
     def do_activate(self) -> None:
         # hold() : sans ça, GTK quitte dès que la fenêtre est cachée, et le
@@ -757,8 +766,8 @@ class QuickPanel(Gtk.Application):
 
         if self.mode == "sound":
             self.rows = [
-                SliderRow(AudioControl(SINK, ICON_VOL, ICON_MUTE)),
-                SliderRow(AudioControl(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE)),
+                AudioRow(SINK, ICON_VOL, ICON_MUTE, "Sinks", self.sync),
+                AudioRow(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE, "Sources", self.sync),
             ]
             width = 240
         elif self.is_osd:
@@ -785,10 +794,6 @@ class QuickPanel(Gtk.Application):
 
         for row in self.rows:
             box.append(row)
-
-        if self.mode == "sound":
-            self.selector = DeviceSelector(self.sync)
-            box.append(self.selector)
 
         self.win.set_child(box)
         self.win.set_default_size(width, -1)
@@ -876,8 +881,9 @@ class QuickPanel(Gtk.Application):
         # Replié à la fermeture : le panneau doit toujours se rouvrir compact,
         # sinon un dépliage oublié dicte la taille de toutes les ouvertures
         # suivantes.
-        if self.selector:
-            self.selector.set_expanded(False)
+        for row in self.rows:
+            if isinstance(row, AudioRow):
+                row.set_expanded(False)
         self.win.set_visible(False)
 
     def on_signal(self) -> bool:

@@ -124,14 +124,28 @@ l'ouverture de ~500 ms à ~70 ms. Ils se referment seuls quand la souris en sort
 `notif-panel.sh` applique le même comportement au centre swaync, qui n'expose
 aucune option native pour ça.
 
-Le panneau son cache un chevron qui déplie la liste des sorties puis des
-entrées : 74 px replié, 119 px déplié. La liste est reconstruite à chaque
-ouverture — brancher un casque ajoute une sortie, la débrancher la retire, et
-une liste mise en cache serait fausse au moment précis où elle sert. Le
-périphérique courant se signale par un point plutôt que par un aplat, pour
-rester lisible quelle que soit la palette, et les noms sont tronqués **au
-milieu** : les descriptions PipeWire partagent souvent le même début et ne se
-distinguent qu'à la fin (« Stéréo analogique » contre « HDMI »).
+Dans le panneau son, **chaque jauge porte son propre chevron**, au bout de sa
+ligne : celui de la sortie déplie les sorties, celui de l'entrée déplie les
+entrées. Un sélecteur unique en bas du panneau obligeait à faire le lien
+mentalement entre une liste et la jauge qu'elle commande ; là, le rapport est
+immédiat. Le chevron occupe la place laissée libre par le pourcentage, donc il
+ne coûte aucune hauteur : **58 px replié** — moins que les 60 px d'avant, qui
+n'avaient pourtant aucun sélecteur — et 96 px les deux listes ouvertes.
+
+Le pourcentage a disparu des panneaux : la position de la jauge le dit déjà.
+Il reste dans l'OSD, où il *est* l'information.
+
+Les listes sont reconstruites à chaque ouverture — brancher un casque ajoute une
+sortie, la débrancher la retire, et une liste mise en cache serait fausse au
+moment précis où elle sert. Le périphérique courant se signale par un point
+plutôt que par un aplat, pour rester lisible quelle que soit la palette, et les
+noms sont tronqués **au milieu** : les descriptions PipeWire partagent souvent
+le même début et ne se distinguent qu'à la fin (« Stéréo analogique » contre
+« HDMI »).
+
+Les surfaces n'ont pas de bordure : un liseré clair d'un pixel dessinait un
+contour net qui jurait avec la pastille de la barre, qui n'en a pas. Elles se
+détachent par leur fond et leur arrondi.
 
 ### Retour visuel des touches (OSD)
 
