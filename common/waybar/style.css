@@ -125,6 +125,22 @@ window#waybar {
     animation: blink 2s steps(2, start) infinite;
 }
 
+/* Sur secteur : blanc franc, et le seuil de batterie faible ne s'applique pas.
+ *
+ * Les trois classes couvrent le même fait — la machine est branchée — que le
+ * noyau rapporte différemment selon la situation : « Full » à pleine charge,
+ * « Not charging » quand un seuil de charge retient la batterie, « Plugged »
+ * quand le pilote ne sait pas trancher. Sans les `:not(.charging)`, ces règles
+ * seraient moins spécifiques que celles de l'alerte au-dessus et ne
+ * gagneraient pas : une batterie à 25 % maintenue sur secteur resterait jaune.
+ * L'animation est coupée explicitement pour la même raison. */
+#battery.plugged:not(.charging),
+#battery.not-charging:not(.charging),
+#battery.full:not(.charging) {
+    color: @text;
+    animation: none;
+}
+
 @keyframes blink {
     to {
         color: @text-dim;
