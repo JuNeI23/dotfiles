@@ -3,6 +3,7 @@
 
     quick-panel.py sound        bascule le panneau son (sortie + entrée)
     quick-panel.py brightness   bascule le panneau luminosité
+    quick-panel.py bluetooth    bascule le panneau bluetooth
     quick-panel.py osd          affiche l'OSD du dernier contrôle demandé
     quick-panel.py <mode> --daemon
                                 démarre le démon sans afficher le panneau
@@ -85,9 +86,10 @@ def parse_mode() -> str:
 
 _MODE = parse_mode()
 
-if _MODE not in ("sound", "brightness", "osd"):
+if _MODE not in ("sound", "brightness", "bluetooth", "osd"):
     print(
-        f"usage: {Path(sys.argv[0]).name} [sound|brightness|osd] [--daemon]",
+        f"usage: {Path(sys.argv[0]).name} "
+        "[sound|brightness|bluetooth|osd] [--daemon]",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -117,6 +119,7 @@ gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import (  # noqa: E402
     Gtk,
     Gdk,
+    Gio,
     GLib,
     Pango,
     Gtk4LayerShell as LayerShell,
@@ -164,6 +167,25 @@ ICON_SUN = "\U000f05a8"                                  # white-balance-sunny
 ICON_CHEVRON_DOWN = "\U000f0140"
 ICON_CHEVRON_UP = "\U000f0143"
 ICON_DOT = "\U000f09de"                                  # circle-medium
+ICON_BT = "\U000f00af"                                   # bluetooth
+ICON_BT_ON = "\U000f00b1"                                # bluetooth-connect
+ICON_BT_OFF = "\U000f00b2"                               # bluetooth-off
+
+# Le scan s'arrête de lui-même : `bluetoothctl --timeout` est le garde-fou.
+# Une découverte laissée active parce qu'on a oublié le panneau ouvert tient la
+# radio éveillée et se paie sur la batterie.
+BT_SCAN_SECONDS = 20
+BT_SCAN_POLL_MS = 1500
+
+# `bluetoothctl` répond en quelques dizaines de millisecondes quand le service
+# tourne, et jamais quand il est arrêté. Ce délai n'est donc pas une marge de
+# lenteur mais un plafond de blocage : c'est le temps que le panneau met, au
+# pire, à conclure que le bluetooth ne répond pas.
+BT_TIMEOUT = 0.8
+
+# Plafond de la liste des appareils trouvés : 5 lignes de 19px. Au-delà, elle
+# défile plutôt que d'étirer le panneau.
+BT_FOUND_MAX_H = 95
 
 # Repli si pywal n'a jamais tourné.
 FALLBACK_COLORS = """
@@ -376,14 +398,53 @@ button.device.hot {
 """
 
 
-def run(*args: str) -> str:
-    """Lance une commande et renvoie sa sortie (vide si elle échoue)."""
+def run(*args: str, timeout: float = 2) -> str:
+    """Lance une commande et renvoie sa sortie (vide si elle échoue).
+
+    Le délai est réglable parce qu'il ne protège pas partout de la même chose :
+    `wpctl` répond ou échoue, tandis que `bluetoothctl` attend indéfiniment un
+    service arrêté — et ce délai devient alors la durée pendant laquelle le
+    panneau ne peut rien afficher."""
     try:
         return subprocess.run(
-            args, capture_output=True, text=True, timeout=2
+            args, capture_output=True, text=True, timeout=timeout
         ).stdout.strip()
     except (subprocess.SubprocessError, OSError):
         return ""
+
+
+def run_async(args: list[str], done=None) -> None:
+    """Lance une commande sans bloquer la boucle GTK.
+
+    `run()` convient tant qu'une commande répond en quelques dizaines de
+    millisecondes. Ce n'est pas le cas de `bluetoothctl connect` ou `pair`, qui
+    négocient avec un appareil distant et prennent plusieurs secondes : le
+    panneau resterait figé pendant tout ce temps — plus d'animation, plus de
+    survol, et la fermeture automatique elle-même mise en attente.
+
+    `done` reçoit un booléen de réussite, et s'exécute dans la boucle GTK :
+    il peut toucher les widgets sans précaution particulière."""
+    try:
+        proc = Gio.Subprocess.new(
+            args,
+            Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+        )
+    except GLib.Error:
+        if done is not None:
+            done(False)
+        return
+
+    def on_finished(process, result) -> None:
+        try:
+            ok = process.wait_check_finish(result)
+        except GLib.Error:
+            # Code de retour non nul : appairage refusé, appareil hors de
+            # portée. Ce n'est pas une anomalie, c'est une réponse.
+            ok = False
+        if done is not None:
+            done(ok)
+
+    proc.wait_check_async(None, on_finished)
 
 
 def backlight_device() -> str:
@@ -534,6 +595,63 @@ def track_hover(widget: Gtk.Widget) -> None:
 
 def clear_hover(widget: Gtk.Widget) -> None:
     widget.remove_css_class("hot")
+
+
+# ── Lignes de liste partagées ─────────────────────────────────────────
+
+
+def device_row(name: str, marked: bool, on_click) -> Gtk.Button:
+    """Une ligne de périphérique : point de marquage, nom, cliquable.
+
+    Partagée par le sélecteur audio et le panneau bluetooth. Les deux listes
+    disent la même chose — un choix parmi des appareils, dont l'un est actif —
+    et doivent donc se ressembler au pixel près."""
+    dot = Gtk.Label(label=ICON_DOT if marked else "")
+    dot.add_css_class("device-dot")
+
+    label = Gtk.Label(label=name, xalign=0.0)
+    label.add_css_class("device-name")
+    if marked:
+        label.add_css_class("current")
+    # Troncature au milieu, pas à la fin : les noms PipeWire partagent
+    # souvent le même début — le contrôleur — et ne se distinguent qu'à la
+    # fin (« Stéréo analogique » contre « HDMI »). Couper la fin masquerait
+    # précisément l'information utile.
+    label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+    label.set_hexpand(True)
+
+    content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    content.append(dot)
+    content.append(label)
+
+    button = Gtk.Button(child=content)
+    button.add_css_class("flat")
+    button.add_css_class("device")
+    button.connect("clicked", lambda _b: on_click())
+    make_pointer_only(button)
+    track_hover(button)
+    return button
+
+
+def note_row(text: str) -> Gtk.Label:
+    """Ligne d'information discrète : liste vide, service absent.
+
+    Seule entorse à la règle « aucun libellé superflu » : un panneau qui
+    n'affiche rien se lit comme un panneau cassé, et on ne saurait pas s'il
+    n'y a aucun appareil ou si c'est le panneau qui ne répond pas."""
+    label = Gtk.Label(label=text, xalign=0.0)
+    label.add_css_class("device-name")
+    # 18px = les 4px de marge de `button.device`, les 10px du point et les 4px
+    # qui l'en séparent. Sans ce retrait, la note démarre en porte-à-faux par
+    # rapport aux lignes de périphérique qu'elle remplace.
+    label.set_margin_start(18)
+    label.set_size_request(-1, 19)
+    return label
+
+
+def clear_children(box: Gtk.Box) -> None:
+    while (child := box.get_first_child()) is not None:
+        box.remove(child)
 
 
 # ── Widget de jauge ───────────────────────────────────────────────────
@@ -764,37 +882,11 @@ class AudioRow(Gtk.Box):
         self.glyph.set_text(ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN)
 
     def rebuild(self) -> None:
-        while (child := self.list.get_first_child()) is not None:
-            self.list.remove(child)
-        for device in list_devices(self.section):
-            self.list.append(self.make_row(*device))
-
-    def make_row(self, device_id: int, name: str, is_default: bool) -> Gtk.Button:
-        dot = Gtk.Label(label=ICON_DOT if is_default else "")
-        dot.add_css_class("device-dot")
-
-        label = Gtk.Label(label=name, xalign=0.0)
-        label.add_css_class("device-name")
-        if is_default:
-            label.add_css_class("current")
-        # Troncature au milieu, pas à la fin : les noms PipeWire partagent
-        # souvent le même début — le contrôleur — et ne se distinguent qu'à la
-        # fin (« Stéréo analogique » contre « HDMI »). Couper la fin masquerait
-        # précisément l'information utile.
-        label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        label.set_hexpand(True)
-
-        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        content.append(dot)
-        content.append(label)
-
-        button = Gtk.Button(child=content)
-        button.add_css_class("flat")
-        button.add_css_class("device")
-        button.connect("clicked", lambda _b, i=device_id: self.select(i))
-        make_pointer_only(button)
-        track_hover(button)
-        return button
+        clear_children(self.list)
+        for device_id, name, is_default in list_devices(self.section):
+            self.list.append(
+                device_row(name, is_default, lambda i=device_id: self.select(i))
+            )
 
     def select(self, device_id: int) -> None:
         run("wpctl", "set-default", str(device_id))
@@ -802,6 +894,323 @@ class AudioRow(Gtk.Box):
         # La jauge vise @DEFAULT_AUDIO_SINK@ : elle suit le nouveau
         # périphérique, mais il faut relire son niveau, qui lui est propre.
         self.on_change()
+
+
+# ── Panneau bluetooth ─────────────────────────────────────────────────
+
+# Une ligne de `bluetoothctl devices` :
+#   Device AA:BB:CC:DD:EE:FF Casque Sony WH-1000XM4
+_BT_RE = re.compile(r"^Device\s+(?P<mac>[0-9A-Fa-f:]{17})\s+(?P<name>.+)$")
+
+
+def bt_devices(*filters: str) -> dict[str, str]:
+    """Adresse → nom, pour `bluetoothctl devices [Paired|Connected]`.
+
+    Deux appels filtrés plutôt qu'un `bluetoothctl info` par appareil : le coût
+    reste constant quel que soit le nombre d'appareils appairés, et l'état
+    connecté se déduit d'une différence d'ensembles."""
+    devices: dict[str, str] = {}
+    for line in run("bluetoothctl", "devices", *filters, timeout=BT_TIMEOUT).splitlines():
+        match = _BT_RE.match(line.strip())
+        if match:
+            devices[match["mac"]] = match["name"]
+    return devices
+
+
+def bt_powered() -> bool | None:
+    """État du contrôleur, ou None si le service bluetooth ne répond pas.
+
+    `bluetoothd` arrêté, `bluetoothctl` ne renvoie pas d'erreur : il attend,
+    indéfiniment. C'est le `timeout` de `run()` qui le coupe, et la chaîne vide
+    qui en résulte est notre seul signal — d'où ce troisième état. Sans lui, un
+    service arrêté serait indiscernable d'un contrôleur sans appareil, et le
+    panneau afficherait « aucun appareil » pour un bluetooth qui ne tourne
+    même pas."""
+    out = run("bluetoothctl", "show", timeout=BT_TIMEOUT)
+    if not out:
+        return None
+    return "Powered: yes" in out
+
+
+class BluetoothPanel(Gtk.Box):
+    """Alimentation, appareils appairés, et recherche dépliable.
+
+    Même charpente que `AudioRow` — une ligne de tête dont le glyphe commande
+    l'état et dont le chevron déplie une liste — à une différence près : ici
+    les appairés sont le sujet du panneau, pas un accessoire d'une jauge. Ils
+    restent donc visibles, et c'est la recherche qui se replie."""
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Adresses dont une action est en cours. La ligne correspondante est
+        # rendue insensible : connecter demande plusieurs secondes, et sans ça
+        # rien n'indiquerait qu'il se passe quelque chose — on recliquerait.
+        self.busy: set[str] = set()
+        self.scan_proc: subprocess.Popen | None = None
+        self.scan_timer = 0
+        # Dernier état affiché. La resynchronisation périodique ne reconstruit
+        # les lignes que s'il a changé : reconstruire chaque seconde ferait
+        # perdre le survol en cours et clignoter la liste sous le curseur.
+        self.shown: tuple | None = None
+        self.shown_found: tuple | None = None
+
+        self.icon = Gtk.Label(label=ICON_BT)
+        self.icon.add_css_class("glyph")
+        self.power = Gtk.Button(child=self.icon)
+        self.power.add_css_class("flat")
+        self.power.add_css_class("icon")
+        self.power.set_valign(Gtk.Align.CENTER)
+        self.power.connect("clicked", self.on_power)
+        make_pointer_only(self.power)
+        track_hover(self.power)
+
+        self.chevron_glyph = Gtk.Label(label=ICON_CHEVRON_DOWN)
+        self.chevron_glyph.add_css_class("chevron-glyph")
+        self.chevron = Gtk.Button(child=self.chevron_glyph)
+        self.chevron.add_css_class("flat")
+        self.chevron.add_css_class("chevron")
+        self.chevron.set_valign(Gtk.Align.CENTER)
+        self.chevron.connect("clicked", self.on_scan_toggle)
+        make_pointer_only(self.chevron)
+        track_hover(self.chevron)
+
+        # Ligne de tête : glyphe à gauche, chevron à droite, rien entre les
+        # deux. Même hauteur que les lignes de jauge des autres panneaux, pour
+        # que les trois surfaces se ressemblent une fois ouvertes.
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        gap = Gtk.Box()
+        gap.set_hexpand(True)
+        head.append(self.power)
+        head.append(gap)
+        head.append(self.chevron)
+        head.set_size_request(-1, 22)
+
+        self.paired_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.found_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        # La liste des trouvés défile au-delà de quelques lignes : dans un lieu
+        # fréquenté, une dizaine d'appareils nommés étireraient le panneau sur
+        # la moitié de l'écran. La hauteur naturelle est conservée tant qu'on
+        # reste sous le plafond, donc rien ne change dans le cas courant.
+        scroller = Gtk.ScrolledWindow(child=self.found_list)
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_max_content_height(BT_FOUND_MAX_H)
+
+        self.revealer = Gtk.Revealer(child=scroller)
+        self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.revealer.set_transition_duration(ANIM_MS)
+
+        self.append(head)
+        self.append(self.paired_list)
+        self.append(self.revealer)
+
+        # Rempli dès la construction, c'est-à-dire au démarrage de session dans
+        # le démon : le panneau n'est jamais présenté vide, quitte à montrer un
+        # état d'une seconde plus tôt que la resynchronisation corrige aussitôt.
+        self.refresh()
+
+    # -- État -------------------------------------------------------------
+
+    def read_state(self) -> tuple:
+        """Instantané comparable de ce qui doit être affiché.
+
+        Contrôleur éteint ou absent, on n'interroge pas les appareils : la
+        réponse ne servirait pas, et chaque appel est un processus de plus."""
+        powered = bt_powered()
+        if not powered:
+            return (powered, ())
+        connected = bt_devices("Connected")
+        paired = bt_devices("Paired")
+        return (
+            powered,
+            tuple((mac, name, mac in connected) for mac, name in paired.items()),
+        )
+
+    def refresh(self) -> None:
+        state = self.read_state()
+        if state != self.shown:
+            self.shown = state
+            self.rebuild(state)
+
+    def rebuild(self, state: tuple) -> None:
+        powered, devices = state
+        clear_children(self.paired_list)
+
+        if powered is None:
+            self.set_icon(ICON_BT_OFF, off=True)
+            self.chevron.set_visible(False)
+            self.paired_list.append(note_row("service bluetooth arrêté"))
+            return
+
+        self.chevron.set_visible(bool(powered))
+        if not powered:
+            self.set_icon(ICON_BT_OFF, off=True)
+            self.paired_list.append(note_row("bluetooth éteint"))
+            return
+
+        self.set_icon(
+            ICON_BT_ON if any(c for _, _, c in devices) else ICON_BT, off=False
+        )
+        if not devices:
+            self.paired_list.append(note_row("aucun appareil appairé"))
+            return
+        for mac, name, connected in devices:
+            row = device_row(
+                name, connected, lambda m=mac, c=connected: self.on_device(m, c)
+            )
+            row.set_sensitive(mac not in self.busy)
+            self.paired_list.append(row)
+
+    def set_icon(self, glyph: str, off: bool) -> None:
+        self.icon.set_text(glyph)
+        if off:
+            self.icon.add_css_class("off")
+        else:
+            self.icon.remove_css_class("off")
+
+    # -- Actions ----------------------------------------------------------
+
+    def on_power(self, _button: Gtk.Button) -> None:
+        powered = self.shown[0] if self.shown else None
+        if powered is None:
+            return                      # service arrêté : rien à commander
+        run_async(
+            ["bluetoothctl", "power", "off" if powered else "on"],
+            done=lambda _ok: self.invalidate(),
+        )
+
+    def on_device(self, mac: str, connected: bool) -> None:
+        self.busy.add(mac)
+        if self.shown is not None:
+            self.rebuild(self.shown)
+        run_async(
+            ["bluetoothctl", "disconnect" if connected else "connect", mac],
+            done=lambda _ok: self.release(mac),
+        )
+
+    def on_pair(self, mac: str) -> None:
+        self.busy.add(mac)
+        # Reconstruction forcée : la liste n'a pas changé, seule la ligne
+        # visée devient insensible le temps de l'appairage.
+        self.shown_found = None
+        self.rebuild_found(self.read_found())
+
+        # `trust` et `connect` ne sont tentés qu'une fois l'appairage réussi :
+        # les enchaîner à l'aveugle laisserait derrière un appareil marqué « de
+        # confiance » qu'on n'a jamais réussi à appairer.
+        def on_connected(_ok) -> None:
+            self.release(mac)
+
+        def on_trusted(_ok) -> None:
+            run_async(["bluetoothctl", "connect", mac], done=on_connected)
+
+        def on_paired(ok) -> None:
+            if not ok:
+                self.release(mac)
+                return
+            run_async(["bluetoothctl", "trust", mac], done=on_trusted)
+
+        run_async(["bluetoothctl", "pair", mac], done=on_paired)
+
+    def release(self, mac: str) -> None:
+        self.busy.discard(mac)
+        self.invalidate()
+
+    def invalidate(self) -> None:
+        """Force la prochaine lecture à reconstruire, état identique ou non."""
+        self.shown = None
+        self.shown_found = None
+        self.refresh()
+        if self.scan_timer:
+            self.rebuild_found(self.read_found())
+
+    # -- Recherche --------------------------------------------------------
+
+    def on_scan_toggle(self, _button: Gtk.Button) -> None:
+        self.set_expanded(not self.revealer.get_reveal_child())
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Déplie la recherche. Appelé aussi à la fermeture du panneau, pour
+        qu'un scan oublié ne survive pas à la surface qui l'a lancé."""
+        self.stop_scan()
+        if expanded:
+            self.start_scan()
+        self.revealer.set_reveal_child(expanded)
+        self.chevron_glyph.set_text(
+            ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN
+        )
+
+    def start_scan(self) -> None:
+        try:
+            # Popen et non run() : la commande vit BT_SCAN_SECONDS, l'attendre
+            # bloquerait le panneau pendant toute la découverte.
+            self.scan_proc = subprocess.Popen(
+                ["bluetoothctl", "--timeout", str(BT_SCAN_SECONDS), "scan", "on"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            self.scan_proc = None
+        self.shown_found = None
+        self.rebuild_found(self.read_found())
+        self.scan_timer = GLib.timeout_add(BT_SCAN_POLL_MS, self.on_scan_tick)
+
+    def on_scan_tick(self) -> bool:
+        # Le processus s'arrête seul au bout de BT_SCAN_SECONDS. On cesse alors
+        # de sonder, mais la liste trouvée reste à l'écran : elle vient d'être
+        # remplie, l'effacer au moment où on la lit serait absurde.
+        finished = self.scan_proc is None or self.scan_proc.poll() is not None
+        if finished:
+            self.scan_proc = None
+            self.scan_timer = 0
+        self.rebuild_found(self.read_found())
+        return GLib.SOURCE_REMOVE if finished else GLib.SOURCE_CONTINUE
+
+    def stop_scan(self) -> None:
+        if self.scan_timer:
+            GLib.source_remove(self.scan_timer)
+            self.scan_timer = 0
+        if self.scan_proc is not None:
+            self.scan_proc.terminate()
+            self.scan_proc = None
+
+    def read_found(self) -> tuple:
+        """Appareils connus mais pas encore appairés — les candidats.
+
+        Les anonymes sont écartés. Un scan en zone habitée ramène surtout des
+        balises BLE et des téléphones en adresse aléatoire, dont `bluetoothctl`
+        n'a aucun nom à donner : il rend alors l'adresse elle-même, tirets à la
+        place des deux-points. Mesuré ici, six appareils trouvés dont cinq de
+        cette espèce — six lignes d'hexadécimal pour un seul appareil qu'on
+        puisse reconnaître. On ne peut de toute façon pas choisir sciemment
+        d'appairer ce qu'on n'est pas capable de nommer."""
+        paired = bt_devices("Paired")
+        return tuple(
+            (mac, name)
+            for mac, name in bt_devices().items()
+            if mac not in paired and name != mac.replace(":", "-")
+        )
+
+    def rebuild_found(self, found: tuple) -> None:
+        # L'état de recherche fait partie de la clé, pas seulement la liste :
+        # quand le scan s'achève sans rien trouver, la liste reste vide mais la
+        # note doit passer de « recherche… » à « aucun appareil trouvé ».
+        key = (bool(self.scan_timer), found)
+        if key == self.shown_found:
+            return
+        self.shown_found = key
+        clear_children(self.found_list)
+
+        if not found:
+            self.found_list.append(
+                note_row("recherche…" if self.scan_timer else "aucun appareil trouvé")
+            )
+            return
+        for mac, name in found:
+            row = device_row(name, False, lambda m=mac: self.on_pair(m))
+            row.set_sensitive(mac not in self.busy)
+            self.found_list.append(row)
 
 
 # ── Application ───────────────────────────────────────────────────────
@@ -855,6 +1264,12 @@ class QuickPanel(Gtk.Application):
                 AudioRow(SINK, ICON_VOL, ICON_MUTE, "Sinks", self.sync),
                 AudioRow(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE, "Sources", self.sync),
             ]
+            width = 240
+        elif self.mode == "bluetooth":
+            # Même largeur que le panneau son : les deux affichent des noms
+            # d'appareils, et deux surfaces de largeurs différentes sous la
+            # même pastille se remarquent.
+            self.rows = [BluetoothPanel()]
             width = 240
         elif self.is_osd:
             # Les trois contrôles sont construits d'avance et une seule ligne
@@ -924,13 +1339,17 @@ class QuickPanel(Gtk.Application):
     # -- Affichage --------------------------------------------------------
 
     def show_panel(self) -> None:
-        for row in self.rows:
-            row.refresh()
         # Le survol ne survit pas d'une ouverture à l'autre : au moment où le
         # panneau réapparaît, le pointeur est ailleurs et aucun bouton ne doit
         # porter sa pastille.
         self.clear_all_hover()
+        # Présenté d'abord, relu ensuite : les lignes portent déjà le dernier
+        # état connu, et faire attendre la surface derrière un sous-processus
+        # coûterait ici jusqu'à une seconde — c'est exactement ce qui arrive
+        # quand `bluetoothctl` n'a personne pour lui répondre.
         self.win.present()
+        for row in self.rows:
+            row.refresh()
         # Ne resynchroniser que panneau ouvert : inutile de sonder wpctl en
         # permanence pendant que le démon dort.
         if not self.sync_timer:
@@ -957,12 +1376,20 @@ class QuickPanel(Gtk.Application):
         self.close_timer = GLib.timeout_add(OSD_HIDE_MS, self.on_close_timeout)
 
     def clear_all_hover(self) -> None:
-        for row in self.rows:
-            slider = getattr(row, "slider", row)
-            if getattr(slider, "button", None) is not None:
-                clear_hover(slider.button)
-            if isinstance(row, AudioRow):
-                clear_hover(row.toggle)
+        """Efface la classe `hot` partout dans la fenêtre.
+
+        Un parcours de l'arbre plutôt qu'une énumération des boutons connus :
+        la liste devait être complétée à chaque nouveau panneau, et un oubli ne
+        se voyait que par une pastille de survol fantôme, plusieurs ouvertures
+        plus tard. Retirer une classe absente ne coûte rien."""
+        def walk(widget: Gtk.Widget) -> None:
+            clear_hover(widget)
+            child = widget.get_first_child()
+            while child is not None:
+                walk(child)
+                child = child.get_next_sibling()
+
+        walk(self.win)
 
     def read_request(self) -> str:
         """Contrôle demandé par le dernier appel client.
@@ -982,10 +1409,12 @@ class QuickPanel(Gtk.Application):
             self.sync_timer = 0
         # Replié à la fermeture : le panneau doit toujours se rouvrir compact,
         # sinon un dépliage oublié dicte la taille de toutes les ouvertures
-        # suivantes.
+        # suivantes. Côté bluetooth, c'est aussi ce qui arrête la recherche —
+        # un scan ne doit pas survivre à la surface qui l'a lancé.
         for row in self.rows:
-            if isinstance(row, AudioRow):
-                row.set_expanded(False)
+            collapse = getattr(row, "set_expanded", None)
+            if collapse is not None:
+                collapse(False)
         self.win.set_visible(False)
 
     def on_signal(self) -> bool:

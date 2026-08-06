@@ -44,6 +44,7 @@ window#waybar {
 
 /* Les modules ne sont que du contenu dans la pastille : pas de fond
  * propre, pas de bordure, juste du rythme horizontal. */
+#bluetooth,
 #network,
 #custom-brightness,
 #pulseaudio,
@@ -65,6 +66,7 @@ window#waybar {
  * Même font-size et même padding pour les quatre modules à glyphe,
  * sinon leurs lignes de base ne tombent pas au même endroit. */
 
+#bluetooth,
 #network,
 #custom-brightness,
 #pulseaudio,
@@ -77,6 +79,7 @@ window#waybar {
     padding: 0 9px 2px 9px;
 }
 
+#bluetooth:hover,
 #network:hover,
 #custom-brightness:hover,
 #pulseaudio:hover,
@@ -130,9 +133,16 @@ window#waybar {
 
 /* ── États discrets ───────────────────────────────────────── */
 
-/* Hors ligne / son coupé : on éteint l'icône plutôt que d'ajouter un badge. */
+/* Hors ligne / son coupé : on éteint l'icône plutôt que d'ajouter un badge.
+ *
+ * Pour le bluetooth, seuls le contrôleur éteint (`disabled`) et le contrôleur
+ * absent (`off`) passent au gris. Allumé sans appareil reste blanc : ce n'est
+ * pas un état éteint, et c'est le glyphe — 󰂯 contre 󰂱 — qui dit s'il y a
+ * quelque chose de connecté, pas la couleur. */
 #network.disconnected,
-#pulseaudio.muted {
+#pulseaudio.muted,
+#bluetooth.disabled,
+#bluetooth.off {
     color: @text-off;
 }
 

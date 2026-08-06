@@ -114,9 +114,9 @@ Deux réglages qui ne sont pas des fichiers, donc non versionnables :
 
 ### Barre et panneaux de réglage
 
-Une pastille unique centrée : date, heure, puis réseau, luminosité, son, batterie,
-notifications, tray. Pas de workspaces, pas de titre de fenêtre, pas de
-pourcentages — le détail vit dans les panneaux.
+Une pastille unique centrée : date, heure, puis bluetooth, réseau, luminosité,
+son, batterie, notifications, tray. Pas de workspaces, pas de titre de fenêtre,
+pas de pourcentages — le détail vit dans les panneaux.
 
 `quick-panel.py` fournit les panneaux son et luminosité (GTK4 + layer-shell).
 Ils tournent en démon dès le login et sont réveillés par `SIGUSR1`, ce qui ramène
@@ -146,6 +146,66 @@ le même début et ne se distinguent qu'à la fin (« Stéréo analogique » con
 Les surfaces n'ont pas de bordure : un liseré clair d'un pixel dessinait un
 contour net qui jurait avec la pastille de la barre, qui n'en a pas. Elles se
 détachent par leur fond et leur arrondi.
+
+### Bluetooth
+
+Troisième panneau, même charpente que les autres : une ligne de tête dont le
+glyphe commande l'alimentation et dont le chevron déplie la recherche, puis la
+liste des appareils appairés. Clic sur un appareil pour le connecter ou le
+déconnecter, clic sur un appareil trouvé pour l'appairer — `pair`, `trust` et
+`connect` enchaînés, et `trust` n'est tenté que si l'appairage a réussi, sinon on
+laisserait derrière un appareil « de confiance » jamais appairé.
+
+Les appairés restent visibles en permanence, contrairement aux périphériques du
+panneau son : ici c'est la liste qui est le sujet, pas l'accessoire d'une jauge.
+Le connecté se signale par le même point que la sortie audio courante — les deux
+listes disent la même chose et doivent se ressembler, d'où une fonction
+`device_row()` partagée plutôt que deux constructions parallèles.
+
+| Point | Choix |
+|---|---|
+| Largeur | 240px, comme le panneau son : deux surfaces de largeurs différentes sous la même pastille se remarquent |
+| Barre | gris uniquement contrôleur éteint ou absent ; allumé sans appareil reste blanc, c'est le glyphe 󰂯 / 󰂱 qui dit le reste |
+| Scan | `bluetoothctl --timeout 20` — il s'arrête seul, une découverte oubliée tient la radio éveillée |
+| Appairage | pas de saisie de code : les appareils courants d'un laptop s'appairent sans, et `bluetoothctl` fournit son propre agent |
+
+**Le piège : `bluetoothctl` n'échoue pas quand le service est arrêté, il
+attend.** Indéfiniment. Il n'y a ni code d'erreur ni message — seul le délai
+d'expiration finit par trancher, et c'est la sortie vide qui en résulte qui sert
+de signal. D'où trois états et non deux : allumé, éteint, et *pas de réponse*.
+Sans cette distinction, un service arrêté afficherait « aucun appareil » pour un
+bluetooth qui ne tourne même pas.
+
+Ce délai est ramené à **0,8 s** pour les seuls appels bluetooth, contre 2 s
+ailleurs. Ce n'est pas une marge de lenteur : `bluetoothctl` répond en quelques
+millisecondes quand le service tourne, jamais quand il est arrêté. C'est donc un
+plafond de blocage, et le panneau est présenté **avant** d'être relu — faire
+attendre une surface derrière un sous-processus est ce qui rendait l'ouverture
+perceptiblement lente avant qu'on ne passe les panneaux en démons.
+
+`bluetoothd` s'active par D-Bus : le démon lit l'état du contrôleur dès sa
+construction, au démarrage de session, ce qui le réveille et évite que le
+premier clic paie ce démarrage.
+
+**Les appareils anonymes sont écartés de la recherche.** Un scan ramène surtout
+des balises BLE et des téléphones en adresse aléatoire, sans nom à afficher :
+`bluetoothctl` rend alors l'adresse elle-même, tirets à la place des
+deux-points. Mesuré ici, six appareils trouvés dont cinq de cette espèce — six
+lignes d'hexadécimal pour un seul appareil reconnaissable. On ne choisit pas
+sciemment d'appairer ce qu'on ne peut pas nommer. Au-delà de cinq lignes, la
+liste défile au lieu d'étirer le panneau.
+
+`connect` et `pair` négocient avec un appareil distant et prennent plusieurs
+secondes. Ils passent donc par `run_async()` (`Gio.Subprocess`) et non par
+`run()` : autrement le panneau resterait figé pendant toute l'opération, sans
+animation ni survol. La ligne visée devient insensible en attendant — sans quoi
+rien n'indiquerait qu'il se passe quelque chose, et on recliquerait.
+
+Le service doit être activé une fois, à la main :
+
+```bash
+sudo systemctl enable --now bluetooth.service
+```
 
 ### Retour visuel des touches (OSD)
 
