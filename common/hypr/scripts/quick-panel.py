@@ -190,21 +190,24 @@ window.quick-panel {
 /* Glyphe de tête de ligne.
  *
  * Volontairement plus discret que dans la barre : ici il identifie la jauge,
- * il n'a pas à la concurrencer. À 15px et 20px de large il réservait une
- * colonne plus large que le dessin lui-même, ce qui creusait un vide entre
- * l'icône et la jauge. */
+ * il n'a pas à la concurrencer.
+ *
+ * min-width calé sur la largeur réelle du dessin, mesurée : les glyphes du
+ * jeu Nerd Font sont monospacés — 8px à 13px de fonte, 9px à 15px — quel que
+ * soit le symbole. Réserver davantage ne protégeait d'aucun saut au
+ * changement d'icône, cela ne faisait que creuser un vide avant la jauge. */
 .glyph {
     font-family: "JetBrainsMono Nerd Font";
     font-size: 13px;
     color: #f5f5f7;
-    min-width: 15px;
+    min-width: 8px;
 }
 
 /* L'OSD garde des glyphes pleins : la surface est petite et fugace, l'icône
    y est le repère principal, pas un simple libellé de ligne. */
 .osd .glyph {
     font-size: 15px;
-    min-width: 20px;
+    min-width: 9px;
 }
 
 .glyph.off {
@@ -284,7 +287,8 @@ button.icon:active {
     border: none;
     outline: none;
     box-shadow: none;
-    padding: 0 2px;
+    /* Juste de quoi laisser respirer la pastille de survol autour du glyphe. */
+    padding: 0 1px;
     min-height: 18px;
 }
 
@@ -806,7 +810,11 @@ class QuickPanel(Gtk.Application):
             self.rows = list(self.osd_rows.values())
             width = OSD_WIDTH
         else:
-            self.rows = [SliderRow(BacklightControl(), mutable=False)]
+            # Même parti pris que le panneau son : pas de pourcentage, la
+            # position de la jauge suffit.
+            self.rows = [
+                SliderRow(BacklightControl(), mutable=False, show_value=False)
+            ]
             width = 200
 
         for row in self.rows:
