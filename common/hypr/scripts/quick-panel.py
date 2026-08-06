@@ -3,13 +3,15 @@
 
     quick-panel.py sound        bascule le panneau son (sortie + entrée)
     quick-panel.py brightness   bascule le panneau luminosité
-    quick-panel.py osd <contrôle> <action>
-                                applique le changement ET affiche l'OSD
-                                contrôle : volume | mic | backlight
-                                action   : up | down | mute
+    quick-panel.py osd          affiche l'OSD du dernier contrôle demandé
     quick-panel.py <mode> --daemon
                                 démarre le démon sans afficher le panneau
                                 (lancé au démarrage de session)
+
+Les touches multimédia n'appellent pas ce script mais `osd.sh`, qui applique le
+changement et signale le démon. Démarrer un interpréteur Python à chaque
+répétition de touche coûtait plus cher que l'intervalle de répétition lui-même :
+voir l'en-tête d'osd.sh.
 
 Fonctionne en démon : importer GTK coûte ~270 ms, ce qui rendait chaque
 ouverture perceptiblement lente. Le premier appel crée le processus et la
@@ -61,111 +63,34 @@ def signal_daemon(lock: Path) -> bool:
         return False
 
 
-def run(*args: str) -> str:
-    """Lance une commande et renvoie sa sortie (vide si elle échoue).
-
-    Défini ici, avant tout import GTK : le chemin client s'en sert pour
-    appliquer les changements de volume et de luminosité."""
-    try:
-        return subprocess.run(
-            args, capture_output=True, text=True, timeout=2
-        ).stdout.strip()
-    except (subprocess.SubprocessError, OSError):
-        return ""
-
-
 SINK = "@DEFAULT_AUDIO_SINK@"
 SOURCE = "@DEFAULT_AUDIO_SOURCE@"
 
-# Pas par contrôle, en pourcentage.
-#
-# La luminosité passe par la courbe perceptuelle de brightnessctl (-e4), qui
-# amplifie fortement en haut d'échelle : mesuré sur cette dalle, un pas de 5 %
-# faisait chuter de 81 % à 65 %, soit 16 points bruts d'un seul appui. À 2 %,
-# la progression devient régulière — 7 points à 81 %, 5 à 60 %, 3 à 30 %,
-# 2 à 15 % — et la répétition de touche (bindel) donne une variation continue.
-STEPS = {"volume": "5", "mic": "5", "backlight": "2"}
-
-# Contrôles que l'OSD sait afficher, et commandes correspondantes.
+# Contrôles que l'OSD sait afficher.
 OSD_CONTROLS = ("volume", "mic", "backlight")
 
 
 def request_path() -> Path:
-    """Contrôle à afficher au prochain SIGUSR1.
+    """Contrôle à afficher au prochain SIGUSR1, écrit par osd.sh.
 
     Un fichier plutôt qu'un second signal : SIGUSR2 suffirait pour deux
-    contrôles, pas pour les suivants (micro, verrouillage majuscules)."""
+    contrôles, pas pour les suivants (verrouillage majuscules, alimentation)."""
     return RUNTIME / "quick-panel-osd.req"
 
 
-def backlight_device() -> str:
-    try:
-        return sorted(p.name for p in Path("/sys/class/backlight").iterdir())[0]
-    except (OSError, IndexError):
-        return ""
-
-
-def apply_action(control: str, action: str) -> None:
-    """Applique le changement demandé, sans GTK.
-
-    C'est le client qui agit, et non le démon : la touche doit répondre même
-    si le démon a été tué, et un aller-retour par signal ajouterait de la
-    latence là où on en gagne."""
-    step = STEPS.get(control, "5")
-    sign = "+" if action == "up" else "-"
-
-    if control == "volume":
-        if action == "mute":
-            run("wpctl", "set-mute", SINK, "toggle")
-        else:
-            # -l 1.0 : plafond à 100 %, sinon wpctl laisse monter au-delà et
-            # sature. Uniquement à la hausse, la baisse n'a pas besoin de borne.
-            limit = ["-l", "1.0"] if action == "up" else []
-            run("wpctl", "set-volume", *limit, SINK, f"{step}%{sign}")
-    elif control == "mic":
-        if action == "mute":
-            run("wpctl", "set-mute", SOURCE, "toggle")
-        else:
-            run("wpctl", "set-volume", SOURCE, f"{step}%{sign}")
-    elif control == "backlight":
-        device = backlight_device()
-        if device:
-            # -e4 -n2 : courbe perceptuelle, et jamais en dessous de 2 % — un
-            # écran totalement éteint donne l'impression d'un plantage.
-            run("brightnessctl", "-e4", "-n2", "-d", device, "set", f"{step}%{sign}")
-
-
-def parse_args() -> tuple[str, str, str]:
+def parse_mode() -> str:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    mode = args[0] if args else "sound"
-    control = args[1] if len(args) > 1 else ""
-    action = args[2] if len(args) > 2 else ""
-    return mode, control, action
+    return args[0] if args else "sound"
 
 
-_MODE, _CONTROL, _ACTION = parse_args()
-
-_USAGE = (
-    f"usage: {Path(sys.argv[0]).name} [sound|brightness] [--daemon]\n"
-    f"       {Path(sys.argv[0]).name} osd <volume|mic|backlight> <up|down|mute>"
-)
+_MODE = parse_mode()
 
 if _MODE not in ("sound", "brightness", "osd"):
-    print(_USAGE, file=sys.stderr)
+    print(
+        f"usage: {Path(sys.argv[0]).name} [sound|brightness|osd] [--daemon]",
+        file=sys.stderr,
+    )
     sys.exit(2)
-
-if _MODE == "osd" and _CONTROL:
-    if _CONTROL not in OSD_CONTROLS:
-        print(_USAGE, file=sys.stderr)
-        sys.exit(2)
-    apply_action(_CONTROL, _ACTION)
-    # Écrit avant de signaler : le démon lit ce fichier à la réception.
-    # Vaut aussi quand aucun démon ne tourne — ce processus va le devenir et
-    # affichera le bon contrôle dès son ouverture.
-    try:
-        request_path().write_text(_CONTROL)
-    except OSError:
-        pass
 
 if "--daemon" not in sys.argv and signal_daemon(lock_path(_MODE)):
     sys.exit(0)
@@ -342,6 +267,24 @@ button.icon:hover {
     border-radius: 8px;
 }
 """
+
+
+def run(*args: str) -> str:
+    """Lance une commande et renvoie sa sortie (vide si elle échoue)."""
+    try:
+        return subprocess.run(
+            args, capture_output=True, text=True, timeout=2
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def backlight_device() -> str:
+    """Premier périphérique de rétroéclairage exposé par le noyau."""
+    try:
+        return sorted(p.name for p in Path("/sys/class/backlight").iterdir())[0]
+    except (OSError, IndexError):
+        return ""
 
 
 # ── Sources de données ────────────────────────────────────────────────

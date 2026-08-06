@@ -126,21 +126,33 @@ aucune option native pour ça.
 
 ### Retour visuel des touches (OSD)
 
-Troisième mode du même script, `quick-panel.py osd <contrôle> <action>` :
-les touches volume, micro et luminosité affichent le niveau atteint en bas de
+Les touches volume, micro et luminosité affichent le niveau atteint en bas de
 l'écran, puis s'effacent après 1,5 s — délai ré-armé à chaque appui, de sorte
 qu'une rafale prolonge l'affichage au lieu de le faire clignoter.
+
+Deux morceaux : **`osd.sh`** applique le changement et réveille le démon,
+**`quick-panel.py osd`** affiche. Le contrôle à montrer transite par
+`$XDG_RUNTIME_DIR/quick-panel-osd.req` plutôt que par un second signal —
+`SIGUSR2` suffirait pour deux contrôles, pas pour les suivants.
 
 | Point | Choix |
 |---|---|
 | Position | ancré en bas : la pastille occupe déjà le centre haut |
 | Clavier | `KeyboardMode.NONE` — régler le son n'interrompt jamais une saisie |
 | Jauge | non interactive, sans poignée : elle rend compte, elle ne se règle pas |
-| Qui agit | le **client**, pas le démon — la touche répond même démon tué |
+| Animation | glissement de 180 ms, décélération cubique (`QUICK_PANEL_ANIM_MS`) |
 
-Le contrôle à afficher transite par `$XDG_RUNTIME_DIR/quick-panel-osd.req`
-plutôt que par un second signal : `SIGUSR2` suffirait pour deux contrôles, pas
-pour les suivants (verrouillage majuscules, profil d'alimentation).
+**Pourquoi le client est en shell.** Il était d'abord en Python : 70 ms par
+appel, dont 19 rien que pour démarrer l'interpréteur, contre **40 ms
+d'intervalle de répétition clavier**. Maintenir la touche enfoncée empilait donc
+des processus plus vite qu'ils ne se terminaient ; le CPU saturait, le démon
+n'avait plus sa boucle principale, et la jauge restait figée pendant tout
+l'appui avant de sauter d'un coup au relâchement. En shell l'appel coûte ~22 ms,
+et la jauge suit la rafale.
+
+L'animation utilise une minuterie ordinaire, pas `add_tick_callback` : l'horloge
+de trame d'un widget ne tourne pas tant que sa surface est masquée, et l'OSD
+l'est entre deux appuis — l'animation serait restée figée en chemin.
 
 ### Verrouillage et mise en veille
 
