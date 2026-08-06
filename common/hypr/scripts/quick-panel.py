@@ -187,10 +187,23 @@ window.quick-panel {
     padding: 6px 12px;
 }
 
+/* Glyphe de tête de ligne.
+ *
+ * Volontairement plus discret que dans la barre : ici il identifie la jauge,
+ * il n'a pas à la concurrencer. À 15px et 20px de large il réservait une
+ * colonne plus large que le dessin lui-même, ce qui creusait un vide entre
+ * l'icône et la jauge. */
 .glyph {
     font-family: "JetBrainsMono Nerd Font";
-    font-size: 15px;
+    font-size: 13px;
     color: #f5f5f7;
+    min-width: 15px;
+}
+
+/* L'OSD garde des glyphes pleins : la surface est petite et fugace, l'icône
+   y est le repère principal, pas un simple libellé de ligne. */
+.osd .glyph {
+    font-size: 15px;
     min-width: 20px;
 }
 
@@ -481,7 +494,9 @@ class SliderRow(Gtk.Box):
         show_value: bool = True,
         trailing: Gtk.Widget | None = None,
     ):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Espacement resserré : avec un glyphe déjà étroit, 8px laissaient un
+        # blanc entre l'icône et la jauge qui cassait la lecture de la ligne.
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.control = control
         self._syncing = False
 
@@ -763,6 +778,8 @@ class QuickPanel(Gtk.Application):
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.add_css_class("panel")
+        if self.is_osd:
+            box.add_css_class("osd")
 
         if self.mode == "sound":
             self.rows = [
