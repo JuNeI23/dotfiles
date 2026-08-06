@@ -196,11 +196,14 @@ window.quick-panel {
  * jeu Nerd Font sont monospacés — 8px à 13px de fonte, 9px à 15px — quel que
  * soit le symbole. Réserver davantage ne protégeait d'aucun saut au
  * changement d'icône, cela ne faisait que creuser un vide avant la jauge. */
+/* 10px et non 8 : c'est la largeur du bouton d'icône du panneau son. Les deux
+   doivent coïncider, sinon la jauge de la luminosité — dont le glyphe est un
+   simple label, sans bouton — ne démarre pas au même endroit que les autres. */
 .glyph {
     font-family: "JetBrainsMono Nerd Font";
     font-size: 13px;
     color: #f5f5f7;
-    min-width: 8px;
+    min-width: 10px;
 }
 
 /* L'OSD garde des glyphes pleins : la surface est petite et fugace, l'icône
@@ -210,8 +213,11 @@ window.quick-panel {
     min-width: 9px;
 }
 
+/* Coupé, pas désactivé : à 0.26 le glyphe s'effaçait au point de ressembler à
+   un contrôle hors service. Assez éteint pour se distinguer du blanc, assez
+   présent pour rester lisible. */
 .glyph.off {
-    color: alpha(#f5f5f7, 0.26);
+    color: alpha(#f5f5f7, 0.45);
 }
 
 .value {
@@ -287,14 +293,21 @@ button.icon:active {
     border: none;
     outline: none;
     box-shadow: none;
-    /* Juste de quoi laisser respirer la pastille de survol autour du glyphe. */
-    padding: 0 1px;
-    min-height: 18px;
+    /* min-width explicite, sinon Adwaita impose le sien : mesuré, le bouton
+       faisait 50px de large pour un glyphe de 8. C'était lui la pastille de
+       survol démesurée, et lui qui rendait sans effet tout réglage de largeur
+       posé sur le label qu'il contient. */
+    padding: 0;
+    min-width: 10px;
+    /* La hauteur réelle vient de la ligne de texte du glyphe (~17px à 13px de
+       fonte), pas d'ici : min-height ne sert que de plancher. C'est valign qui
+       empêche le bouton de s'étirer sur toute la hauteur de la ligne. */
+    min-height: 16px;
 }
 
-button.icon:hover {
+button.icon.hot {
     background-color: alpha(#f5f5f7, 0.11);
-    border-radius: 8px;
+    border-radius: 5px;
 }
 
 /* --- Sélecteur de périphériques ------------------------------------- */
@@ -314,7 +327,7 @@ button.chevron:active {
     min-height: 16px;
 }
 
-button.chevron:hover {
+button.chevron.hot {
     background-color: alpha(#f5f5f7, 0.08);
     border-radius: 6px;
 }
@@ -337,7 +350,7 @@ button.device:active {
     min-height: 19px;
 }
 
-button.device:hover {
+button.device.hot {
     background-color: alpha(#f5f5f7, 0.11);
     border-radius: 6px;
 }
@@ -440,16 +453,22 @@ def list_devices(section: str) -> list[tuple[int, str, bool]]:
 class AudioControl:
     def __init__(self, target: str, icons: list[str], off_icon: str):
         self.target, self.icons, self.off_icon = target, icons, off_icon
+        # Dernier état lu. Une lecture ratée doit rendre celui-ci plutôt qu'un
+        # état neutre : renvoyer « 0, non coupé » faisait chuter la jauge et
+        # changer le glyphe le temps d'un cycle, pour une simple commande qui
+        # n'a pas répondu à temps.
+        self.last: tuple[int, bool] = (0, False)
 
     def get(self) -> tuple[int, bool]:
         out = run("wpctl", "get-volume", self.target)
         if not out:
-            return 0, False
+            return self.last
         try:
             # format : "Volume: 0.65" (suivi de " [MUTED]" si coupé)
-            return round(float(out.split()[1]) * 100), "MUTED" in out
+            self.last = (round(float(out.split()[1]) * 100), "MUTED" in out)
         except (IndexError, ValueError):
-            return 0, "MUTED" in out
+            return self.last
+        return self.last
 
     def set(self, value: int) -> None:
         run("wpctl", "set-volume", self.target, f"{value}%")
@@ -467,14 +486,18 @@ class BacklightControl:
         self.device = backlight_device()
         self.icons = [ICON_SUN] * 3
         self.off_icon = ICON_SUN
+        self.last: tuple[int, bool] = (0, False)
 
     def get(self) -> tuple[int, bool]:
         # -m : sortie machine « nom,classe,valeur,pourcentage,max »
         out = run("brightnessctl", "-m", "-d", self.device, "info")
         try:
-            return int(out.split(",")[3].rstrip("%")), False
+            self.last = (int(out.split(",")[3].rstrip("%")), False)
         except (IndexError, ValueError):
-            return 0, False
+            # Même parti pris que pour l'audio : garder le dernier état connu
+            # plutôt que de faire tomber la jauge à zéro.
+            return self.last
+        return self.last
 
     def set(self, value: int) -> None:
         # Jamais 0 : un écran totalement éteint donne l'impression d'un plantage.
@@ -482,6 +505,35 @@ class BacklightControl:
 
     def toggle(self) -> None:
         pass  # rien à couper pour la luminosité
+
+
+def make_pointer_only(button: Gtk.Button) -> None:
+    """Rend un bouton insensible au focus clavier.
+
+    Ces boutons ne se manœuvrent qu'à la souris : Échap ferme le panneau, rien
+    ne se parcourt au clavier. Or GTK donne le focus au premier bouton venu à
+    l'ouverture, et Adwaita le peint — d'où une pastille grise sur une icône que
+    personne n'a survolée."""
+    button.set_can_focus(False)
+    button.set_focus_on_click(False)
+
+
+def track_hover(widget: Gtk.Widget) -> None:
+    """Reflète le survol dans une classe CSS `hot` plutôt que via `:hover`.
+
+    Le pseudo-état `:hover` de GTK survit au masquage de la fenêtre : le
+    panneau étant un démon, un bouton survolé lors d'une ouverture gardait sa
+    pastille grise à toutes les suivantes, curseur à l'autre bout de l'écran.
+    Une classe que nous posons nous-mêmes peut, elle, être remise à zéro à
+    chaque affichage."""
+    motion = Gtk.EventControllerMotion()
+    motion.connect("enter", lambda *_: widget.add_css_class("hot"))
+    motion.connect("leave", lambda *_: widget.remove_css_class("hot"))
+    widget.add_controller(motion)
+
+
+def clear_hover(widget: Gtk.Widget) -> None:
+    widget.remove_css_class("hot")
 
 
 # ── Widget de jauge ───────────────────────────────────────────────────
@@ -498,9 +550,10 @@ class SliderRow(Gtk.Box):
         show_value: bool = True,
         trailing: Gtk.Widget | None = None,
     ):
-        # Espacement resserré : avec un glyphe déjà étroit, 8px laissaient un
-        # blanc entre l'icône et la jauge qui cassait la lecture de la ligne.
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # 8px de respiration : une fois la colonne du glyphe ramenée de 50 à
+        # 10px, c'est elle qui gagnait la place, pas l'espacement. Le resserrer
+        # en plus collait l'icône contre la jauge.
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.control = control
         self._syncing = False
 
@@ -516,9 +569,17 @@ class SliderRow(Gtk.Box):
             # "flat" : sans elle, Adwaita repose sa pastille grise sur le bouton.
             widget.add_css_class("flat")
             widget.add_css_class("icon")
+            # Centré verticalement, sinon le bouton s'étire sur toute la hauteur
+            # de la ligne : min-height n'est alors jamais la contrainte, et la
+            # pastille de survol se dessine en capsule allongée.
+            widget.set_valign(Gtk.Align.CENTER)
             widget.connect("clicked", self.on_toggle)
+            make_pointer_only(widget)
+            track_hover(widget)
         else:
             widget = self.icon
+
+        self.button = widget if mutable else None
 
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.scale.set_draw_value(False)
@@ -667,6 +728,8 @@ class AudioRow(Gtk.Box):
         self.toggle.add_css_class("flat")
         self.toggle.add_css_class("chevron")
         self.toggle.connect("clicked", self.on_toggle)
+        make_pointer_only(self.toggle)
+        track_hover(self.toggle)
 
         self.slider = SliderRow(
             AudioControl(target, icons, off_icon),
@@ -729,6 +792,8 @@ class AudioRow(Gtk.Box):
         button.add_css_class("flat")
         button.add_css_class("device")
         button.connect("clicked", lambda _b, i=device_id: self.select(i))
+        make_pointer_only(button)
+        track_hover(button)
         return button
 
     def select(self, device_id: int) -> None:
@@ -861,6 +926,10 @@ class QuickPanel(Gtk.Application):
     def show_panel(self) -> None:
         for row in self.rows:
             row.refresh()
+        # Le survol ne survit pas d'une ouverture à l'autre : au moment où le
+        # panneau réapparaît, le pointeur est ailleurs et aucun bouton ne doit
+        # porter sa pastille.
+        self.clear_all_hover()
         self.win.present()
         # Ne resynchroniser que panneau ouvert : inutile de sonder wpctl en
         # permanence pendant que le démon dort.
@@ -886,6 +955,14 @@ class QuickPanel(Gtk.Application):
         self.win.present()
         self.cancel_close()
         self.close_timer = GLib.timeout_add(OSD_HIDE_MS, self.on_close_timeout)
+
+    def clear_all_hover(self) -> None:
+        for row in self.rows:
+            slider = getattr(row, "slider", row)
+            if getattr(slider, "button", None) is not None:
+                clear_hover(slider.button)
+            if isinstance(row, AudioRow):
+                clear_hover(row.toggle)
 
     def read_request(self) -> str:
         """Contrôle demandé par le dernier appel client.
