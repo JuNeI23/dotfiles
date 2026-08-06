@@ -124,6 +124,24 @@ l'ouverture de ~500 ms à ~70 ms. Ils se referment seuls quand la souris en sort
 `notif-panel.sh` applique le même comportement au centre swaync, qui n'expose
 aucune option native pour ça.
 
+### Retour visuel des touches (OSD)
+
+Troisième mode du même script, `quick-panel.py osd <contrôle> <action>` :
+les touches volume, micro et luminosité affichent le niveau atteint en bas de
+l'écran, puis s'effacent après 1,5 s — délai ré-armé à chaque appui, de sorte
+qu'une rafale prolonge l'affichage au lieu de le faire clignoter.
+
+| Point | Choix |
+|---|---|
+| Position | ancré en bas : la pastille occupe déjà le centre haut |
+| Clavier | `KeyboardMode.NONE` — régler le son n'interrompt jamais une saisie |
+| Jauge | non interactive, sans poignée : elle rend compte, elle ne se règle pas |
+| Qui agit | le **client**, pas le démon — la touche répond même démon tué |
+
+Le contrôle à afficher transite par `$XDG_RUNTIME_DIR/quick-panel-osd.req`
+plutôt que par un second signal : `SIGUSR2` suffirait pour deux contrôles, pas
+pour les suivants (verrouillage majuscules, profil d'alimentation).
+
 ### Verrouillage et mise en veille
 
 Échelle sans chevauchement : luminosité réduite à **2 min 30**, verrouillage à
@@ -182,8 +200,8 @@ prennent sans SHIFT (`SUPER+&`, `SUPER+é`, …).
 | `SUPER+SHIFT+ALT+S` | région |
 | `SUPER+CTRL+ALT+S` | écran entier |
 
-Les touches multimédia et de luminosité fonctionnent nativement, y compris écran
-verrouillé.
+Les touches volume, micro, luminosité et lecture fonctionnent y compris écran
+verrouillé, et affichent un OSD en bas de l'écran.
 
 ## Sécurité
 

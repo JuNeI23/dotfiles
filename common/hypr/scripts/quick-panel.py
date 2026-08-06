@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Panneaux de réglage rapide — surfaces Wayland ancrées sous la barre.
+"""Panneaux de réglage rapide et OSD — surfaces Wayland ancrées sur la barre.
 
     quick-panel.py sound        bascule le panneau son (sortie + entrée)
     quick-panel.py brightness   bascule le panneau luminosité
+    quick-panel.py osd <contrôle> <action>
+                                applique le changement ET affiche l'OSD
+                                contrôle : volume | mic | backlight
+                                action   : up | down | mute
     quick-panel.py <mode> --daemon
                                 démarre le démon sans afficher le panneau
                                 (lancé au démarrage de session)
@@ -13,7 +17,8 @@ fenêtre ; les suivants ne font que lui envoyer SIGUSR1, et l'affichage est
 alors immédiat. Le démon est lancé au démarrage de session (startup_apps.conf)
 pour que même le premier clic soit instantané.
 
-Le panneau se referme tout seul quand la souris en sort, ou avec Échap.
+Le panneau se referme tout seul quand la souris en sort, ou avec Échap. L'OSD,
+lui, ne se survole pas : il s'efface après un court délai, ré-armé à chaque appui.
 
 Construit avec GTK4 + gtk4-layer-shell, déjà présents sur la machine.
 Les couleurs viennent de la palette pywal du wallpaper courant, comme la barre.
@@ -56,18 +61,103 @@ def signal_daemon(lock: Path) -> bool:
         return False
 
 
-def parse_mode() -> str:
+def run(*args: str) -> str:
+    """Lance une commande et renvoie sa sortie (vide si elle échoue).
+
+    Défini ici, avant tout import GTK : le chemin client s'en sert pour
+    appliquer les changements de volume et de luminosité."""
+    try:
+        return subprocess.run(
+            args, capture_output=True, text=True, timeout=2
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+SINK = "@DEFAULT_AUDIO_SINK@"
+SOURCE = "@DEFAULT_AUDIO_SOURCE@"
+STEP = "5"
+
+# Contrôles que l'OSD sait afficher, et commandes correspondantes.
+OSD_CONTROLS = ("volume", "mic", "backlight")
+
+
+def request_path() -> Path:
+    """Contrôle à afficher au prochain SIGUSR1.
+
+    Un fichier plutôt qu'un second signal : SIGUSR2 suffirait pour deux
+    contrôles, pas pour les suivants (micro, verrouillage majuscules)."""
+    return RUNTIME / "quick-panel-osd.req"
+
+
+def backlight_device() -> str:
+    try:
+        return sorted(p.name for p in Path("/sys/class/backlight").iterdir())[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def apply_action(control: str, action: str) -> None:
+    """Applique le changement demandé, sans GTK.
+
+    C'est le client qui agit, et non le démon : la touche doit répondre même
+    si le démon a été tué, et un aller-retour par signal ajouterait de la
+    latence là où on en gagne."""
+    if control == "volume":
+        if action == "mute":
+            run("wpctl", "set-mute", SINK, "toggle")
+        else:
+            # -l 1.0 : plafond à 100 %, sinon wpctl laisse monter au-delà et
+            # sature. Uniquement à la hausse, la baisse n'a pas besoin de borne.
+            sign = "+" if action == "up" else "-"
+            limit = ["-l", "1.0"] if action == "up" else []
+            run("wpctl", "set-volume", *limit, SINK, f"{STEP}%{sign}")
+    elif control == "mic":
+        if action == "mute":
+            run("wpctl", "set-mute", SOURCE, "toggle")
+        else:
+            sign = "+" if action == "up" else "-"
+            run("wpctl", "set-volume", SOURCE, f"{STEP}%{sign}")
+    elif control == "backlight":
+        device = backlight_device()
+        if device:
+            sign = "+" if action == "up" else "-"
+            # -e4 -n2 : courbe perceptuelle, et jamais en dessous de 2 % — un
+            # écran totalement éteint donne l'impression d'un plantage.
+            run("brightnessctl", "-e4", "-n2", "-d", device, "set", f"{STEP}%{sign}")
+
+
+def parse_args() -> tuple[str, str, str]:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    return args[0] if args else "sound"
+    mode = args[0] if args else "sound"
+    control = args[1] if len(args) > 1 else ""
+    action = args[2] if len(args) > 2 else ""
+    return mode, control, action
 
 
-_MODE = parse_mode()
-if _MODE not in ("sound", "brightness"):
-    print(
-        f"usage: {Path(sys.argv[0]).name} [sound|brightness] [--daemon]",
-        file=sys.stderr,
-    )
+_MODE, _CONTROL, _ACTION = parse_args()
+
+_USAGE = (
+    f"usage: {Path(sys.argv[0]).name} [sound|brightness] [--daemon]\n"
+    f"       {Path(sys.argv[0]).name} osd <volume|mic|backlight> <up|down|mute>"
+)
+
+if _MODE not in ("sound", "brightness", "osd"):
+    print(_USAGE, file=sys.stderr)
     sys.exit(2)
+
+if _MODE == "osd" and _CONTROL:
+    if _CONTROL not in OSD_CONTROLS:
+        print(_USAGE, file=sys.stderr)
+        sys.exit(2)
+    apply_action(_CONTROL, _ACTION)
+    # Écrit avant de signaler : le démon lit ce fichier à la réception.
+    # Vaut aussi quand aucun démon ne tourne — ce processus va le devenir et
+    # affichera le bon contrôle dès son ouverture.
+    try:
+        request_path().write_text(_CONTROL)
+    except OSError:
+        pass
 
 if "--daemon" not in sys.argv and signal_daemon(lock_path(_MODE)):
     sys.exit(0)
@@ -92,8 +182,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gtk, Gdk, GLib, Gtk4LayerShell as LayerShell  # noqa: E402
 
-SINK = "@DEFAULT_AUDIO_SINK@"
-SOURCE = "@DEFAULT_AUDIO_SOURCE@"
 WAL_COLORS = Path.home() / ".cache/wal/colors-waybar.css"
 
 # Délai de grâce avant fermeture quand la souris sort : traverser le panneau
@@ -104,6 +192,15 @@ CLOSE_DELAY_MS = 350
 # panneau : on laisse ce délai pour l'y amener. Passé ce temps sans survol,
 # le panneau se referme seul.
 GRAB_DELAY_MS = 2500
+
+# L'OSD s'efface seul. Le délai est ré-armé à chaque appui : une rafale de
+# touches prolonge l'affichage au lieu de le faire clignoter.
+OSD_HIDE_MS = 1500
+
+# Ancré en bas, pas en haut : la pastille occupe déjà le centre haut, et un
+# OSD posé par-dessus masquerait l'heure au moment où on règle le son.
+OSD_MARGIN_BOTTOM = 90
+OSD_WIDTH = 210
 
 # Glyphes Nerd Font, cohérents avec ceux de la barre.
 ICON_VOL = ["\U000f057f", "\U000f0580", "\U000f057e"]   # volume low / medium / high
@@ -197,6 +294,15 @@ scale > trough > slider:hover {
     background-color: #ffffff;
 }
 
+/* Jauge de l'OSD : sans poignée. Elle rend compte d'une valeur, elle ne se
+   règle pas — une poignée y promettrait une interaction qui n'existe pas. */
+scale.readonly > trough > slider {
+    background-color: transparent;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+}
+
 button.icon,
 button.icon:focus,
 button.icon:active {
@@ -215,16 +321,6 @@ button.icon:hover {
     border-radius: 8px;
 }
 """
-
-
-def run(*args: str) -> str:
-    """Lance une commande et renvoie sa sortie (vide si elle échoue)."""
-    try:
-        return subprocess.run(
-            args, capture_output=True, text=True, timeout=2
-        ).stdout.strip()
-    except (subprocess.SubprocessError, OSError):
-        return ""
 
 
 # ── Sources de données ────────────────────────────────────────────────
@@ -258,9 +354,8 @@ class BacklightControl:
 
     def __init__(self):
         # Premier périphérique exposé par le noyau (amdgpu_bl1 sur ce laptop) :
-        # codé en dur, il changerait sur une autre machine de la flotte.
-        devices = sorted(p.name for p in Path("/sys/class/backlight").iterdir())
-        self.device = devices[0] if devices else ""
+        # jamais codé en dur, il change d'une machine à l'autre de la flotte.
+        self.device = backlight_device()
         self.icons = [ICON_SUN] * 3
         self.off_icon = ICON_SUN
 
@@ -286,13 +381,17 @@ class BacklightControl:
 class SliderRow(Gtk.Box):
     """Une ligne : icône (cliquable si le contrôle le permet) + jauge + valeur."""
 
-    def __init__(self, control, mutable: bool = True):
+    def __init__(self, control, mutable: bool = True, interactive: bool = True):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.control = control
         self._syncing = False
 
         self.icon = Gtk.Label()
         self.icon.add_css_class("glyph")
+
+        # L'OSD n'est pas un contrôle : il rend compte. Sans focus clavier ni
+        # pointeur, une jauge cliquable y serait un leurre.
+        mutable = mutable and interactive
 
         if mutable:
             widget = Gtk.Button(child=self.icon)
@@ -306,7 +405,11 @@ class SliderRow(Gtk.Box):
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.scale.set_draw_value(False)
         self.scale.set_hexpand(True)
-        self.scale.connect("value-changed", self.on_slide)
+        if interactive:
+            self.scale.connect("value-changed", self.on_slide)
+        else:
+            self.scale.set_can_target(False)
+            self.scale.add_css_class("readonly")
 
         self.value = Gtk.Label(xalign=1.0)
         self.value.add_css_class("value")
@@ -355,10 +458,12 @@ class QuickPanel(Gtk.Application):
     def __init__(self, mode: str, show_at_start: bool):
         super().__init__(application_id=f"dev.arrakis.quickpanel.{mode}")
         self.mode = mode
+        self.is_osd = mode == "osd"
         self.show_at_start = show_at_start
         self.close_timer = 0
         self.sync_timer = 0
         self.entered = False
+        self.osd_rows: dict = {}
 
     def do_activate(self) -> None:
         # hold() : sans ça, GTK quitte dès que la fenêtre est cachée, et le
@@ -368,15 +473,23 @@ class QuickPanel(Gtk.Application):
         self.win = Gtk.ApplicationWindow(application=self)
         self.win.add_css_class("quick-panel")
 
-        # Surface layer-shell ancrée en haut, sous la pastille de waybar.
         LayerShell.init_for_window(self.win)
         LayerShell.set_layer(self.win, LayerShell.Layer.OVERLAY)
-        LayerShell.set_anchor(self.win, LayerShell.Edge.TOP, True)
-        # La marge part du bas de la zone exclusive de waybar, pas du haut de
-        # l'écran : 8px suffisent pour décoller le panneau de la pastille.
-        LayerShell.set_margin(self.win, LayerShell.Edge.TOP, 8)
         LayerShell.set_namespace(self.win, f"quick-panel-{self.mode}")
-        LayerShell.set_keyboard_mode(self.win, LayerShell.KeyboardMode.ON_DEMAND)
+
+        if self.is_osd:
+            # Ancré en bas et sans clavier : l'OSD ne doit jamais prendre le
+            # focus, sinon régler le volume interromprait la saisie en cours.
+            LayerShell.set_anchor(self.win, LayerShell.Edge.BOTTOM, True)
+            LayerShell.set_margin(self.win, LayerShell.Edge.BOTTOM, OSD_MARGIN_BOTTOM)
+            LayerShell.set_keyboard_mode(self.win, LayerShell.KeyboardMode.NONE)
+        else:
+            # Ancré en haut, sous la pastille de waybar. La marge part du bas de
+            # la zone exclusive de la barre, pas du haut de l'écran : 8px
+            # suffisent à décoller le panneau de la pastille.
+            LayerShell.set_anchor(self.win, LayerShell.Edge.TOP, True)
+            LayerShell.set_margin(self.win, LayerShell.Edge.TOP, 8)
+            LayerShell.set_keyboard_mode(self.win, LayerShell.KeyboardMode.ON_DEMAND)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.add_css_class("panel")
@@ -388,6 +501,24 @@ class QuickPanel(Gtk.Application):
             ]
             width = 240
             # Emplacement réservé au sélecteur entrée/sortie (pas encore implémenté).
+        elif self.is_osd:
+            # Les trois contrôles sont construits d'avance et une seule ligne
+            # est visible à la fois : reconstruire le widget à chaque appui
+            # ferait clignoter la surface.
+            self.osd_rows = {
+                "volume": SliderRow(
+                    AudioControl(SINK, ICON_VOL, ICON_MUTE), interactive=False
+                ),
+                "mic": SliderRow(
+                    AudioControl(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE),
+                    interactive=False,
+                ),
+                "backlight": SliderRow(
+                    BacklightControl(), mutable=False, interactive=False
+                ),
+            }
+            self.rows = list(self.osd_rows.values())
+            width = OSD_WIDTH
         else:
             self.rows = [SliderRow(BacklightControl(), mutable=False)]
             width = 200
@@ -399,20 +530,23 @@ class QuickPanel(Gtk.Application):
         self.win.set_default_size(width, -1)
         box.set_size_request(width, -1)
 
-        # Fermeture automatique dès que la souris quitte le panneau.
-        motion = Gtk.EventControllerMotion()
-        motion.connect("enter", self.on_enter)
-        motion.connect("leave", self.on_leave)
-        self.win.add_controller(motion)
+        if not self.is_osd:
+            # Fermeture automatique dès que la souris quitte le panneau.
+            # L'OSD n'en a pas : il n'est pas fait pour être survolé, et son
+            # extinction est pilotée par le temps.
+            motion = Gtk.EventControllerMotion()
+            motion.connect("enter", self.on_enter)
+            motion.connect("leave", self.on_leave)
+            self.win.add_controller(motion)
 
-        keys = Gtk.EventControllerKey()
-        keys.connect(
-            "key-pressed",
-            lambda _c, keyval, *_: (self.hide_panel(), True)[1]
-            if keyval == Gdk.KEY_Escape
-            else False,
-        )
-        self.win.add_controller(keys)
+            keys = Gtk.EventControllerKey()
+            keys.connect(
+                "key-pressed",
+                lambda _c, keyval, *_: (self.hide_panel(), True)[1]
+                if keyval == Gdk.KEY_Escape
+                else False,
+            )
+            self.win.add_controller(keys)
 
         # SIGUSR1 : signal de bascule envoyé par les appels suivants du script.
         # GLib.unix_signal_add est déprécié au profit de GLibUnix.signal_add,
@@ -426,7 +560,7 @@ class QuickPanel(Gtk.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.on_signal)
 
         if self.show_at_start:
-            self.show_panel()
+            self.show_osd() if self.is_osd else self.show_panel()
 
     # -- Affichage --------------------------------------------------------
 
@@ -446,6 +580,30 @@ class QuickPanel(Gtk.Application):
         self.cancel_close()
         self.close_timer = GLib.timeout_add(GRAB_DELAY_MS, self.on_close_timeout)
 
+    def show_osd(self) -> None:
+        """Affiche le contrôle demandé et réarme l'extinction."""
+        control = self.read_request()
+        for name, row in self.osd_rows.items():
+            visible = name == control
+            row.set_visible(visible)
+            if visible:
+                row.refresh()
+
+        self.win.present()
+        self.cancel_close()
+        self.close_timer = GLib.timeout_add(OSD_HIDE_MS, self.on_close_timeout)
+
+    def read_request(self) -> str:
+        """Contrôle demandé par le dernier appel client.
+
+        Repli sur le volume : c'est le cas de très loin le plus fréquent, et
+        un OSD vide serait plus déroutant qu'un OSD sur le mauvais contrôle."""
+        try:
+            control = request_path().read_text().strip()
+        except OSError:
+            return "volume"
+        return control if control in self.osd_rows else "volume"
+
     def hide_panel(self) -> None:
         self.cancel_close()
         if self.sync_timer:
@@ -454,7 +612,11 @@ class QuickPanel(Gtk.Application):
         self.win.set_visible(False)
 
     def on_signal(self) -> bool:
-        if self.win.get_visible():
+        if self.is_osd:
+            # Jamais une bascule : deux appuis rapprochés doivent prolonger
+            # l'affichage, pas l'éteindre au second.
+            self.show_osd()
+        elif self.win.get_visible():
             self.hide_panel()
         else:
             self.show_panel()
@@ -505,10 +667,11 @@ def load_css() -> None:
 
     provider = Gtk.CssProvider()
     provider.load_from_data((palette + CSS).encode("utf-8"))
-    # Priorité au-dessus de USER (800) : ~/.config/gtk-4.0/gtk.css est un lien
-    # vers le thème Graphite-Dark, que GTK charge à ce niveau-là. En restant sur
-    # APPLICATION (600), toutes nos règles de jauge se faisaient écraser par le
-    # thème et la poignée gardait son anneau.
+    # Priorité au-dessus de USER (800) : GTK charge ~/.config/gtk-4.0/gtk.css à
+    # ce niveau-là. En restant sur APPLICATION (600), nos règles de jauge se
+    # faisaient écraser et la poignée gardait son anneau clair.
+    # (Ce fichier pointait alors vers Graphite-Dark ; il porte aujourd'hui notre
+    # propre feuille, mais il est toujours chargé en USER — la règle tient.)
     Gtk.StyleContext.add_provider_for_display(
         Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1
     )

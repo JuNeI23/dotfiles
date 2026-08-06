@@ -5,3 +5,8 @@ __pycache__/
 # Sauvegardes produites par install.sh (elles vivent dans $HOME, jamais ici,
 # mais on se protège d'un déplacement malencontreux)
 .dotfiles-backup/
+
+# Signets Nautilus : données personnelles, pas de la config. Comme
+# ~/.config/gtk-3.0 est un lien vers le repo, l'application les y recrée
+# toute seule dès qu'on l'ouvre.
+common/gtk-3.0/bookmarks
