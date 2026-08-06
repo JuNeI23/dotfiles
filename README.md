@@ -114,9 +114,21 @@ Deux réglages qui ne sont pas des fichiers, donc non versionnables :
 
 ### Barre et panneaux de réglage
 
-Une pastille unique centrée : date, heure, puis bluetooth, réseau, luminosité,
+Une pastille unique centrée : date, heure, puis réseau, bluetooth, luminosité,
 son, batterie, notifications, tray. Pas de workspaces, pas de titre de fenêtre,
 pas de pourcentages — le détail vit dans les panneaux.
+
+`SUPER+B` (`toggle-waybar.sh`) fait disparaître la barre pour rendre la hauteur
+aux fenêtres. Le script **tue** waybar au lieu de la masquer : `SIGUSR1` la rend
+bien invisible, mais son layer conserve sa zone exclusive — `hyprctl layers`
+affiche toujours `1280x30` après le signal — donc les fenêtres ne récupèrent
+rien, et c'était tout l'objet du raccourci.
+
+Le bind pointe le script par **chemin absolu**, comme tous les autres. Hyprland
+exécute ses `exec` avec le PATH de la session, qui ne contient pas
+`~/.local/bin` : celui-ci n'est ajouté que par `.zshrc`, que le compositeur ne
+lit jamais. Un bind vers un simple nom de commande installé là marche tant qu'on
+le teste depuis un terminal et échoue silencieusement au clavier.
 
 `quick-panel.py` fournit les panneaux son et luminosité (GTK4 + layer-shell).
 Ils tournent en démon dès le login et sont réveillés par `SIGUSR1`, ce qui ramène
