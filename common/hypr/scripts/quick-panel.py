@@ -76,7 +76,15 @@ def run(*args: str) -> str:
 
 SINK = "@DEFAULT_AUDIO_SINK@"
 SOURCE = "@DEFAULT_AUDIO_SOURCE@"
-STEP = "5"
+
+# Pas par contrôle, en pourcentage.
+#
+# La luminosité passe par la courbe perceptuelle de brightnessctl (-e4), qui
+# amplifie fortement en haut d'échelle : mesuré sur cette dalle, un pas de 5 %
+# faisait chuter de 81 % à 65 %, soit 16 points bruts d'un seul appui. À 2 %,
+# la progression devient régulière — 7 points à 81 %, 5 à 60 %, 3 à 30 %,
+# 2 à 15 % — et la répétition de touche (bindel) donne une variation continue.
+STEPS = {"volume": "5", "mic": "5", "backlight": "2"}
 
 # Contrôles que l'OSD sait afficher, et commandes correspondantes.
 OSD_CONTROLS = ("volume", "mic", "backlight")
@@ -103,28 +111,28 @@ def apply_action(control: str, action: str) -> None:
     C'est le client qui agit, et non le démon : la touche doit répondre même
     si le démon a été tué, et un aller-retour par signal ajouterait de la
     latence là où on en gagne."""
+    step = STEPS.get(control, "5")
+    sign = "+" if action == "up" else "-"
+
     if control == "volume":
         if action == "mute":
             run("wpctl", "set-mute", SINK, "toggle")
         else:
             # -l 1.0 : plafond à 100 %, sinon wpctl laisse monter au-delà et
             # sature. Uniquement à la hausse, la baisse n'a pas besoin de borne.
-            sign = "+" if action == "up" else "-"
             limit = ["-l", "1.0"] if action == "up" else []
-            run("wpctl", "set-volume", *limit, SINK, f"{STEP}%{sign}")
+            run("wpctl", "set-volume", *limit, SINK, f"{step}%{sign}")
     elif control == "mic":
         if action == "mute":
             run("wpctl", "set-mute", SOURCE, "toggle")
         else:
-            sign = "+" if action == "up" else "-"
-            run("wpctl", "set-volume", SOURCE, f"{STEP}%{sign}")
+            run("wpctl", "set-volume", SOURCE, f"{step}%{sign}")
     elif control == "backlight":
         device = backlight_device()
         if device:
-            sign = "+" if action == "up" else "-"
             # -e4 -n2 : courbe perceptuelle, et jamais en dessous de 2 % — un
             # écran totalement éteint donne l'impression d'un plantage.
-            run("brightnessctl", "-e4", "-n2", "-d", device, "set", f"{STEP}%{sign}")
+            run("brightnessctl", "-e4", "-n2", "-d", device, "set", f"{step}%{sign}")
 
 
 def parse_args() -> tuple[str, str, str]:
@@ -201,6 +209,19 @@ OSD_HIDE_MS = 1500
 # OSD posé par-dessus masquerait l'heure au moment où on règle le son.
 OSD_MARGIN_BOTTOM = 90
 OSD_WIDTH = 210
+
+# Durée du glissement de la jauge vers sa nouvelle valeur. Sans ça, le
+# remplissage se téléporte : la valeur est juste, mais l'œil ne suit pas le
+# mouvement et l'ensemble paraît saccadé.
+# Réglable par QUICK_PANEL_ANIM_MS, pour ajuster le ressenti sans éditer le
+# script — et pour pouvoir ralentir l'animation quand on veut l'observer.
+ANIM_MS = int(os.environ.get("QUICK_PANEL_ANIM_MS", "180"))
+ANIM_FRAME_MS = 16      # ~60 images par seconde
+
+# Après une action à la souris, on laisse ce délai avant de réanimer la jauge :
+# animer pendant que l'utilisateur fait glisser la poignée ferait lutter
+# l'animation contre le geste.
+ANIM_INHIBIT_MS = 400
 
 # Glyphes Nerd Font, cohérents avec ceux de la barre.
 ICON_VOL = ["\U000f057f", "\U000f0580", "\U000f057e"]   # volume low / medium / high
@@ -414,6 +435,13 @@ class SliderRow(Gtk.Box):
         self.value = Gtk.Label(xalign=1.0)
         self.value.add_css_class("value")
 
+        # État de l'animation de la jauge.
+        self._anim_tick = 0
+        self._anim_from = 0.0
+        self._anim_to = 0.0
+        self._anim_start = 0
+        self._inhibit_timer = 0
+
         self.append(widget)
         self.append(self.scale)
         self.append(self.value)
@@ -425,9 +453,6 @@ class SliderRow(Gtk.Box):
     def refresh(self) -> None:
         """Recharge l'état réel sans redéclencher les callbacks."""
         val, off = self.control.get()
-        self._syncing = True
-        self.scale.set_value(val)
-        self._syncing = False
 
         if off:
             self.icon.set_text(self.control.off_icon)
@@ -437,11 +462,74 @@ class SliderRow(Gtk.Box):
             self.icon.set_text(self.control.icons[idx])
             self.icon.remove_css_class("off")
 
-        self.value.set_text(f"{val}%")
+        # L'icône reflète immédiatement l'état ; seule la jauge glisse.
+        self.animate_to(val)
+
+    # -- Animation de la jauge -------------------------------------------
+
+    def set_scale(self, value: float) -> None:
+        """Positionne la jauge et son libellé sans déclencher on_slide."""
+        self._syncing = True
+        self.scale.set_value(value)
+        self._syncing = False
+        self.value.set_text(f"{round(value)}%")
+
+    def animate_to(self, target: float) -> None:
+        current = self.scale.get_value()
+
+        # Saut négligeable ou geste en cours : on pose la valeur directement.
+        if self._inhibit_timer or abs(target - current) < 1:
+            self.stop_animation()
+            self.set_scale(target)
+            return
+
+        self._anim_from = current
+        self._anim_to = target
+        self._anim_start = GLib.get_monotonic_time()
+        if not self._anim_tick:
+            # Minuterie plutôt qu'add_tick_callback : ce dernier dépend de
+            # l'horloge de trame du widget, qui ne tourne pas tant que la
+            # surface n'est pas à l'écran. L'OSD étant masqué entre deux
+            # appuis, l'animation resterait figée en chemin.
+            self._anim_tick = GLib.timeout_add(ANIM_FRAME_MS, self.on_tick)
+
+    def on_tick(self) -> bool:
+        progress = min(
+            1.0, (GLib.get_monotonic_time() - self._anim_start) / (ANIM_MS * 1000)
+        )
+        # Cubique sortante : départ franc, arrivée amortie. Une interpolation
+        # linéaire paraît molle au début et brutale à l'arrivée.
+        eased = 1 - (1 - progress) ** 3
+        self.set_scale(self._anim_from + (self._anim_to - self._anim_from) * eased)
+
+        if progress >= 1.0:
+            self._anim_tick = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def stop_animation(self) -> None:
+        if self._anim_tick:
+            GLib.source_remove(self._anim_tick)
+            self._anim_tick = 0
+
+    def inhibit_animation(self) -> None:
+        """Coupe l'animation le temps d'un geste à la souris."""
+        if self._inhibit_timer:
+            GLib.source_remove(self._inhibit_timer)
+        self._inhibit_timer = GLib.timeout_add(ANIM_INHIBIT_MS, self.release_inhibit)
+
+    def release_inhibit(self) -> bool:
+        self._inhibit_timer = 0
+        return GLib.SOURCE_REMOVE
+
+    # -- Interaction ------------------------------------------------------
 
     def on_slide(self, scale: Gtk.Scale) -> None:
         if self._syncing:
             return
+        # Le geste fait autorité : on suspend l'animation pour que la
+        # resynchronisation périodique ne vienne pas tirer la poignée en arrière.
+        self.inhibit_animation()
         val = int(scale.get_value())
         self.control.set(val)
         self.value.set_text(f"{val}%")
