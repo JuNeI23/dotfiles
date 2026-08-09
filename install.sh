@@ -80,6 +80,7 @@ REQUIRED=(
     "hyprlock:hyprlock" "cliphist:cliphist" "wl-copy:wl-clipboard"
     "eza:eza" "grim:grim" "brightnessctl:brightnessctl" "wpctl:wireplumber"
     "bluetoothctl:bluez-utils" "gnome-keyring-daemon:gnome-keyring"
+    "hyprsunset:hyprsunset"
 )
 
 # --- Vérifications préalables --------------------------------------------

@@ -159,6 +159,50 @@ Les surfaces n'ont pas de bordure : un liseré clair d'un pixel dessinait un
 contour net qui jurait avec la pastille de la barre, qui n'en a pas. Elles se
 détachent par leur fond et leur arrondi.
 
+### Filtre lumière bleue (`hyprsunset`)
+
+Dans le panneau luminosité, sous la jauge de l'écran : une seconde jauge, et
+rien dans la barre. **Extrémité gauche = filtre coupé**, puis l'écran se
+réchauffe vers la droite.
+
+C'est une jauge et non un interrupteur parce que `hyprsunset` prend une
+température, pas un booléen. Elle porte une *intensité* et non des kelvins :
+afficher 6500 K à gauche et 2500 K à droite obligerait à savoir qu'une
+température basse réchauffe — vrai en physique, contre-intuitif à l'usage. La
+correspondance tient en une ligne : 0 % → `identity`, sinon 6500 K → 2500 K.
+
+La jauge du bas plus le chevron occupent exactement la largeur de la jauge du
+haut — **mesuré : 0 px d'écart** — et aucune largeur n'est calculée pour ça,
+c'est la boîte horizontale qui le donne. Le glyphe ☾ n'est pas cliquable :
+contrairement au son, il n'y a pas d'état « coupé » à retrouver, la jauge à zéro
+*est* l'extinction.
+
+Le chevron déplie la planification : une ligne « Planifié » dont le point dit si
+elle est armée — le point veut déjà dire ça dans les panneaux son et bluetooth —
+puis les heures de début et de fin, par pas de 30 min. Réglage à la souris
+seule, et ce n'est pas un oubli : le panneau se ferme dès que la souris en sort,
+un champ de saisie y serait un piège.
+
+**Deux pièges consignés.**
+
+`hyprctl hyprsunset temperature` renvoie la **dernière température posée, même
+après `identity`** : mesuré, il répond encore 3000 alors que l'écran est revenu
+au neutre. Le démon ne sait donc pas dire « filtre coupé », et c'est pourquoi
+l'état vit dans `~/.local/state/quick-panel/sunset.json` plutôt que d'être relu.
+
+La plage traverse minuit (21:00 → 07:00) : le test est « début > fin ⇒ dedans si
+`h >= début` **ou** `h < fin` ». La comparaison naïve `début <= h < fin` serait
+fausse toute la nuit, précisément quand le filtre doit être allumé.
+
+L'horaire est appliqué par le démon du panneau lui-même, toutes les minutes, et
+**seulement aux bascules** : sans ça un réglage fait à la main serait écrasé
+dans les soixante secondes. Un geste manuel vaut donc jusqu'à la prochaine
+bascule horaire, sans désarmer la planification.
+
+Sans le paquet, ou si le démon ne répond pas, la ligne devient inerte — glyphe
+éteint, jauge sans poignée, chevron retiré — et le reste du panneau continue de
+fonctionner : `common/` part aussi sur des machines qui n'ont pas `hyprsunset`.
+
 ### Bluetooth
 
 Troisième panneau, même charpente que les autres : une ligne de tête dont le

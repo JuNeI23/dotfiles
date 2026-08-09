@@ -111,7 +111,9 @@ if _PRELOAD not in os.environ.get("LD_PRELOAD", "") and os.path.exists(_PRELOAD)
     )
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
+import json  # noqa: E402
 import re  # noqa: E402
+import time  # noqa: E402
 import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
@@ -170,6 +172,33 @@ ICON_DOT = "\U000f09de"                                  # circle-medium
 ICON_BT = "\U000f00af"                                   # bluetooth
 ICON_BT_ON = "\U000f00b1"                                # bluetooth-connect
 ICON_BT_OFF = "\U000f00b2"                               # bluetooth-off
+ICON_MOON = "\U000f0594"                                 # weather-night
+
+# ── Filtre lumière bleue (hyprsunset) ─────────────────────────────────
+# La jauge porte une *intensité*, pas des kelvins : à gauche l'écran est neutre,
+# à droite il est au plus chaud. Afficher la température ferait l'inverse — une
+# valeur basse réchauffe — ce qui est vrai en physique et contre-intuitif à
+# l'usage.
+SUNSET_NEUTRAL_K = 6500
+SUNSET_WARMEST_K = 2500
+
+# `hyprctl hyprsunset temperature` renvoie la DERNIÈRE température posée, même
+# après `identity` : mesuré, il répond encore 3000 alors que l'écran est revenu
+# au neutre. L'état du démon ne sait donc pas dire « filtre coupé » — c'est
+# pourquoi le nôtre fait autorité et vit dans ce fichier.
+SUNSET_STATE = (
+    Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+    / "quick-panel"
+    / "sunset.json"
+)
+
+# Le démon vérifie l'horaire à cette cadence. Une minute suffit : c'est la
+# résolution du réglage lui-même.
+SUNSET_TICK_S = 60
+
+# Pas de réglage des heures. 30 min plutôt que 15 : deux fois moins de clics
+# pour traverser la plage, et personne ne planifie un filtre au quart d'heure.
+SUNSET_STEP_MIN = 30
 
 # Le scan s'arrête de lui-même : `bluetoothctl --timeout` est le garde-fou.
 # Une découverte laissée active parce qu'on a oublié le panneau ouvert tient la
@@ -395,6 +424,16 @@ button.device.hot {
 .device-name.current {
     color: #f5f5f7;
 }
+
+/* Les « − » et « + » du réglage des heures empruntent la boîte du chevron
+   (button.chevron) mais pas sa couleur : à 40 % d'opacité un chevron se lit
+   comme un ornement, ce qui convient à un dépliage et pas à un bouton qu'on
+   vise et reclique. */
+.step-glyph {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 12px;
+    color: alpha(#f5f5f7, 0.75);
+}
 """
 
 
@@ -566,6 +605,136 @@ class BacklightControl:
 
     def toggle(self) -> None:
         pass  # rien à couper pour la luminosité
+
+
+# ── Filtre lumière bleue ──────────────────────────────────────────────
+
+
+def minutes_to_text(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def in_window(now: int, start: int, end: int) -> bool:
+    """L'instant `now` tombe-t-il dans la plage [start, end[ ?
+
+    Toutes les valeurs sont des minutes depuis minuit. La plage traverse
+    minuit dans le cas courant (21:00 → 07:00) : la comparaison naïve
+    `start <= now < end` serait fausse toute la nuit, précisément quand le
+    filtre doit être allumé."""
+    if start == end:
+        return False
+    if start < end:
+        return start <= now < end
+    return now >= start or now < end
+
+
+class SunsetControl:
+    """Filtre lumière bleue via hyprsunset, piloté par `hyprctl hyprsunset`.
+
+    L'état vit ici et non dans le démon : `hyprctl hyprsunset temperature`
+    renvoie la dernière température posée même après un `identity`, il ne sait
+    donc pas distinguer « coupé » de « appliqué »."""
+
+    DEFAULTS = {
+        "level": 0,          # position actuelle de la jauge (0 = filtre coupé)
+        "strength": 60,      # intensité que la planification applique
+        "scheduled": False,
+        "start": 21 * 60,
+        "end": 7 * 60,
+    }
+
+    def __init__(self):
+        self.icons = [ICON_MOON] * 3
+        self.off_icon = ICON_MOON
+        self.state = dict(self.DEFAULTS)
+        self.load()
+        self._available = False
+        self._probed_at = 0.0
+        self.probe()
+
+    # -- Persistance ------------------------------------------------------
+
+    def load(self) -> None:
+        try:
+            stored = json.loads(SUNSET_STATE.read_text())
+        except (OSError, ValueError):
+            return
+        # Clé par clé : un fichier écrit par une version antérieure ne doit pas
+        # faire disparaître un réglage que celle-ci connaît.
+        for key, default in self.DEFAULTS.items():
+            value = stored.get(key, default)
+            if isinstance(default, bool):
+                self.state[key] = bool(value)
+            elif isinstance(value, int):
+                self.state[key] = value
+
+    def save(self) -> None:
+        try:
+            SUNSET_STATE.parent.mkdir(parents=True, exist_ok=True)
+            SUNSET_STATE.write_text(json.dumps(self.state))
+        except OSError:
+            pass  # un réglage non conservé ne justifie pas de casser le panneau
+
+    # -- Disponibilité ----------------------------------------------------
+
+    def probe(self) -> bool:
+        """hyprsunset répond-il ? Résultat mis en cache quelques secondes.
+
+        Sans lui la ligne doit rester inerte plutôt que de disparaître : une
+        machine de la flotte sans le paquet garde un panneau utilisable."""
+        now = time.monotonic()
+        if self._available and now - self._probed_at < 10:
+            return True
+        self._probed_at = now
+        self._available = run(
+            "hyprctl", "hyprsunset", "temperature", timeout=0.8
+        ).strip().isdigit()
+        return self._available
+
+    @property
+    def available(self) -> bool:
+        return self._available
+
+    # -- Protocole de SliderRow -------------------------------------------
+
+    def get(self) -> tuple[int, bool]:
+        level = self.state["level"]
+        return level, level == 0
+
+    def set(self, value: int) -> None:
+        self.state["level"] = value
+        # Une intensité nulle est une extinction, pas un choix d'intensité :
+        # on garde la dernière valeur utile pour que la planification ait
+        # toujours quelque chose à appliquer le soir venu.
+        if value > 0:
+            self.state["strength"] = value
+        self.save()
+        self.apply(value)
+
+    def toggle(self) -> None:
+        pass  # la jauge à zéro *est* l'extinction
+
+    # -- Application ------------------------------------------------------
+
+    def apply(self, level: int) -> None:
+        if not self.probe():
+            return
+        if level <= 0:
+            run("hyprctl", "hyprsunset", "identity", timeout=1)
+            return
+        span = SUNSET_NEUTRAL_K - SUNSET_WARMEST_K
+        kelvin = SUNSET_NEUTRAL_K - round(span * level / 100)
+        run("hyprctl", "hyprsunset", "temperature", str(kelvin), timeout=1)
+
+    # -- Planification ----------------------------------------------------
+
+    def set_scheduled(self, armed: bool) -> None:
+        self.state["scheduled"] = armed
+        self.save()
+
+    def shift(self, key: str, delta: int) -> None:
+        self.state[key] = (self.state[key] + delta) % (24 * 60)
+        self.save()
 
 
 def make_pointer_only(button: Gtk.Button) -> None:
@@ -894,6 +1063,144 @@ class AudioRow(Gtk.Box):
         # La jauge vise @DEFAULT_AUDIO_SINK@ : elle suit le nouveau
         # périphérique, mais il faut relire son niveau, qui lui est propre.
         self.on_change()
+
+
+# ── Ligne du filtre : jauge + planification ───────────────────────────
+
+
+class SunsetRow(Gtk.Box):
+    """La jauge du filtre lumière bleue et, dépliable sous elle, son horaire.
+
+    Même montage que `AudioRow` : `SliderRow` accepte un widget en fin de ligne,
+    et le chevron s'y loge sans coûter de hauteur. La jauge du bas plus le
+    chevron occupent alors exactement la largeur de la jauge du haut — les deux
+    lignes se terminent au même endroit, sans qu'aucune largeur soit calculée :
+    c'est la boîte horizontale qui le donne."""
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.control = SunsetControl()
+
+        self.glyph = Gtk.Label(label=ICON_CHEVRON_DOWN)
+        self.glyph.add_css_class("chevron-glyph")
+
+        self.toggle = Gtk.Button(child=self.glyph)
+        self.toggle.add_css_class("flat")
+        self.toggle.add_css_class("chevron")
+        self.toggle.connect("clicked", self.on_toggle)
+        make_pointer_only(self.toggle)
+        track_hover(self.toggle)
+
+        # Glyphe non cliquable : contrairement au son, il n'y a pas d'état
+        # « coupé » à retrouver — la jauge à zéro *est* l'extinction.
+        self.slider = SliderRow(
+            self.control, mutable=False, show_value=False, trailing=self.toggle
+        )
+
+        # La ligne « Planifié » est reconstruite à chaque bascule, les heures
+        # sont mises à jour en place : un stepper qu'on reclique ne doit pas
+        # perdre sa pastille de survol sous le curseur.
+        self.sched_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.start_label = Gtk.Label()
+        self.end_label = Gtk.Label()
+
+        drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        drawer.append(self.sched_box)
+        drawer.append(self.time_row("début", "start", self.start_label))
+        drawer.append(self.time_row("fin", "end", self.end_label))
+
+        self.revealer = Gtk.Revealer(child=drawer)
+        self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.revealer.set_transition_duration(ANIM_MS)
+
+        self.append(self.slider)
+        self.append(self.revealer)
+
+        self.rebuild_schedule()
+        self.update_times()
+
+    # -- Construction du tiroir -------------------------------------------
+
+    def time_row(self, title: str, key: str, label: Gtk.Label) -> Gtk.Box:
+        """« début  −  21:00  + » : réglage à la souris seule.
+
+        Aucune saisie clavier ici, et ce n'est pas un oubli : le panneau se
+        ferme dès que la souris en sort, un champ de texte y serait un piège."""
+        name = Gtk.Label(label=title, xalign=0.0)
+        name.add_css_class("device-name")
+        # Même retrait que `note_row` : les lignes du tiroir s'alignent sur le
+        # texte des lignes de périphérique, pas sur leur point.
+        name.set_margin_start(18)
+        name.set_hexpand(True)
+
+        label.add_css_class("value")
+        label.set_xalign(0.5)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        row.append(name)
+        row.append(self.step_button("−", key, -SUNSET_STEP_MIN))
+        row.append(label)
+        row.append(self.step_button("+", key, SUNSET_STEP_MIN))
+        row.set_size_request(-1, 19)
+        return row
+
+    def step_button(self, text: str, key: str, delta: int) -> Gtk.Button:
+        glyph = Gtk.Label(label=text)
+        glyph.add_css_class("step-glyph")
+
+        button = Gtk.Button(child=glyph)
+        button.add_css_class("flat")
+        button.add_css_class("chevron")
+        button.connect("clicked", lambda _b: self.on_shift(key, delta))
+        make_pointer_only(button)
+        track_hover(button)
+        return button
+
+    def rebuild_schedule(self) -> None:
+        clear_children(self.sched_box)
+        armed = self.control.state["scheduled"]
+        # Le point veut déjà dire « c'est celui-ci qui est actif » dans les
+        # panneaux son et bluetooth : rien de nouveau à apprendre ici.
+        self.sched_box.append(
+            device_row("Planifié", armed, self.on_schedule_toggle)
+        )
+
+    def update_times(self) -> None:
+        self.start_label.set_text(minutes_to_text(self.control.state["start"]))
+        self.end_label.set_text(minutes_to_text(self.control.state["end"]))
+
+    # -- Interaction -------------------------------------------------------
+
+    def on_schedule_toggle(self) -> None:
+        self.control.set_scheduled(not self.control.state["scheduled"])
+        self.rebuild_schedule()
+
+    def on_shift(self, key: str, delta: int) -> None:
+        self.control.shift(key, delta)
+        self.update_times()
+
+    def on_toggle(self, _button: Gtk.Button) -> None:
+        self.set_expanded(not self.revealer.get_reveal_child())
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded:
+            self.rebuild_schedule()
+            self.update_times()
+        self.revealer.set_reveal_child(expanded)
+        self.glyph.set_text(ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN)
+
+    def refresh(self) -> None:
+        self.slider.refresh()
+        # hyprsunset absent ou muet : la ligne devient inerte plutôt que de
+        # disparaître, et le reste du panneau continue de fonctionner.
+        live = self.control.probe()
+        self.slider.scale.set_can_target(live)
+        self.toggle.set_visible(live)
+        if live:
+            self.slider.scale.remove_css_class("readonly")
+        else:
+            self.slider.scale.add_css_class("readonly")
+            self.slider.icon.add_css_class("off")
 
 
 # ── Panneau bluetooth ─────────────────────────────────────────────────
@@ -1227,6 +1534,9 @@ class QuickPanel(Gtk.Application):
         self.entered = False
         self.osd_rows: dict = {}
         self.rows: list = []
+        # Filtre lumière bleue : présent seulement en mode luminosité.
+        self.sunset: SunsetRow | None = None
+        self.sunset_inside: bool | None = None
 
     def do_activate(self) -> None:
         # hold() : sans ça, GTK quitte dès que la fenêtre est cachée, et le
@@ -1292,10 +1602,14 @@ class QuickPanel(Gtk.Application):
         else:
             # Même parti pris que le panneau son : pas de pourcentage, la
             # position de la jauge suffit.
+            self.sunset = SunsetRow()
             self.rows = [
-                SliderRow(BacklightControl(), mutable=False, show_value=False)
+                SliderRow(BacklightControl(), mutable=False, show_value=False),
+                self.sunset,
             ]
-            width = 200
+            # 240 comme les panneaux son et bluetooth : la ligne du filtre
+            # déplie des libellés et deux réglages d'heure, que 200px serraient.
+            width = 240
 
         for row in self.rows:
             box.append(row)
@@ -1333,8 +1647,41 @@ class QuickPanel(Gtk.Application):
         except (ValueError, ImportError):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.on_signal)
 
+        if self.sunset is not None:
+            # La planification tourne dans le démon, pas dans un service à part :
+            # ce processus vit déjà toute la session, et l'état est réglé ici.
+            # Un premier passage immédiat pour qu'ouvrir la session en pleine
+            # plage horaire allume le filtre sans attendre la minute suivante.
+            self.on_sunset_tick()
+            GLib.timeout_add_seconds(SUNSET_TICK_S, self.on_sunset_tick)
+
         if self.show_at_start:
             self.show_osd() if self.is_osd else self.show_panel()
+
+    # -- Planification du filtre ------------------------------------------
+
+    def on_sunset_tick(self) -> bool:
+        """Applique l'horaire, et seulement aux bascules.
+
+        On n'agit qu'au franchissement d'une borne, jamais à chaque minute :
+        sinon un réglage fait à la main serait écrasé dans les soixante
+        secondes. Un geste manuel vaut donc jusqu'à la prochaine bascule."""
+        control = self.sunset.control
+        if not control.state["scheduled"]:
+            # Désarmer ne change rien à l'écran : on oublie seulement où on en
+            # était, pour que réarmer applique la plage dès le prochain passage.
+            self.sunset_inside = None
+            return GLib.SOURCE_CONTINUE
+
+        now = time.localtime()
+        inside = in_window(
+            now.tm_hour * 60 + now.tm_min, control.state["start"], control.state["end"]
+        )
+        if inside != self.sunset_inside:
+            self.sunset_inside = inside
+            control.set(control.state["strength"] if inside else 0)
+            self.sunset.slider.refresh()
+        return GLib.SOURCE_CONTINUE
 
     # -- Affichage --------------------------------------------------------
 
