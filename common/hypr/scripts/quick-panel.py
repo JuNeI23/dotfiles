@@ -145,7 +145,7 @@ OSD_HIDE_MS = 1500
 # Ancré en bas, pas en haut : la pastille occupe déjà le centre haut, et un
 # OSD posé par-dessus masquerait l'heure au moment où on règle le son.
 OSD_MARGIN_BOTTOM = 90
-OSD_WIDTH = 210
+OSD_WIDTH = 230
 
 # Durée du glissement de la jauge vers sa nouvelle valeur. Sans ça, le
 # remplissage se téléporte : la valeur est juste, mais l'œil ne suit pas le
@@ -217,9 +217,10 @@ BT_SCAN_POLL_MS = 1500
 # pire, à conclure que le bluetooth ne répond pas.
 BT_TIMEOUT = 0.8
 
-# Plafond de la liste des appareils trouvés : 5 lignes de 19px. Au-delà, elle
-# défile plutôt que d'étirer le panneau.
-BT_FOUND_MAX_H = 95
+# Plafond de la liste des appareils trouvés : 5 lignes de 21px. Au-delà, elle
+# défile plutôt que d'étirer le panneau. À recalculer si `button.device` change
+# de hauteur, sinon la liste coupe une ligne en deux.
+BT_FOUND_MAX_H = 105
 
 # Repli si pywal n'a jamais tourné.
 FALLBACK_COLORS = """
@@ -278,9 +279,12 @@ window.quick-panel {
 
 .value {
     font-family: "JetBrainsMono Nerd Font";
-    font-size: 10px;
+    font-size: 12px;
     color: alpha(#f5f5f7, 0.55);
-    min-width: 30px;
+    /* Assez pour « 100% » à cette taille : la police est monospacée, quatre
+       chasses de ~7px. Trop juste, le libellé se recentre à chaque dizaine
+       franchie et le chiffre danse pendant qu'on fait glisser la jauge. */
+    min-width: 34px;
 }
 
 /* Jauges fines : 4px de rail, poignée pleine.
@@ -390,7 +394,7 @@ button.chevron.hot {
 
 .chevron-glyph {
     font-family: "JetBrainsMono Nerd Font";
-    font-size: 10px;
+    font-size: 11px;
     color: alpha(#f5f5f7, 0.40);
 }
 
@@ -403,7 +407,10 @@ button.device:active {
     outline: none;
     box-shadow: none;
     padding: 0 4px;
-    min-height: 19px;
+    /* 21px et non 19 : la hauteur de ligne suit la taille du texte, passée de
+       10 à 12px. Laissée à 19, la ligne serrait les jambages des noms de
+       périphériques (« g », « p ») contre son bord. */
+    min-height: 21px;
 }
 
 button.device.hot {
@@ -415,14 +422,14 @@ button.device.hot {
    couleur : la liste doit rester lisible quelle que soit la palette. */
 .device-dot {
     font-family: "JetBrainsMono Nerd Font";
-    font-size: 9px;
+    font-size: 11px;
     color: #f5f5f7;
     min-width: 10px;
 }
 
 .device-name {
     font-family: "JetBrainsMono Nerd Font";
-    font-size: 10px;
+    font-size: 12px;
     color: alpha(#f5f5f7, 0.62);
 }
 
@@ -869,7 +876,7 @@ def note_row(text: str) -> Gtk.Label:
     # qui l'en séparent. Sans ce retrait, la note démarre en porte-à-faux par
     # rapport aux lignes de périphérique qu'elle remplace.
     label.set_margin_start(18)
-    label.set_size_request(-1, 19)
+    label.set_size_request(-1, 21)
     return label
 
 
@@ -1210,7 +1217,7 @@ class SunsetRow(Gtk.Box):
         # inférieure à celle du texte — les hampes du « P » et l'accent du « é »
         # étaient alors rognés. La marge ne réglait rien, c'est une question de
         # hauteur et non de position.
-        row.set_size_request(-1, 19)
+        row.set_size_request(-1, 21)
         return row
 
     def mark_label(self) -> None:
@@ -1246,7 +1253,7 @@ class SunsetRow(Gtk.Box):
         row.append(self.step_button("−", key, -SUNSET_STEP_MIN))
         row.append(label)
         row.append(self.step_button("+", key, SUNSET_STEP_MIN))
-        row.set_size_request(-1, 19)
+        row.set_size_request(-1, 21)
         return row
 
     def step_button(self, text: str, key: str, delta: int) -> Gtk.Button:
@@ -1673,13 +1680,13 @@ class QuickPanel(Gtk.Application):
                 AudioRow(SINK, ICON_VOL, ICON_MUTE, "Sinks", self.sync),
                 AudioRow(SOURCE, [ICON_MIC] * 3, ICON_MIC_MUTE, "Sources", self.sync),
             ]
-            width = 240
+            width = 280
         elif self.mode == "bluetooth":
             # Même largeur que le panneau son : les deux affichent des noms
             # d'appareils, et deux surfaces de largeurs différentes sous la
             # même pastille se remarquent.
             self.rows = [BluetoothPanel()]
-            width = 240
+            width = 280
         elif self.is_osd:
             # Les trois contrôles sont construits d'avance et une seule ligne
             # est visible à la fois : reconstruire le widget à chaque appui
@@ -1706,9 +1713,16 @@ class QuickPanel(Gtk.Application):
                 SliderRow(BacklightControl(), mutable=False, show_value=False),
                 self.sunset,
             ]
-            # 240 comme les panneaux son et bluetooth : la ligne du filtre
-            # déplie des libellés et deux réglages d'heure, que 200px serraient.
-            width = 240
+            # Même largeur que les panneaux son et bluetooth : la ligne du
+            # filtre déplie des libellés et deux réglages d'heure, que 200px
+            # serraient.
+            #
+            # 280 et non 240 depuis que le texte est passé à 12px : à largeur
+            # constante, la troncature au milieu mangeait les noms de
+            # périphériques jusqu'à « Ryzen HD Aud… éo analogique ». Agrandir le
+            # texte sans élargir la boîte revenait à échanger une lisibilité
+            # contre une autre.
+            width = 280
 
         for row in self.rows:
             box.append(row)

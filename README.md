@@ -142,7 +142,15 @@ entrées. Un sélecteur unique en bas du panneau obligeait à faire le lien
 mentalement entre une liste et la jauge qu'elle commande ; là, le rapport est
 immédiat. Le chevron occupe la place laissée libre par le pourcentage, donc il
 ne coûte aucune hauteur : **58 px replié** — moins que les 60 px d'avant, qui
-n'avaient pourtant aucun sélecteur — et 96 px les deux listes ouvertes.
+n'avaient pourtant aucun sélecteur — et 100 px les deux listes ouvertes.
+
+Le texte des panneaux est à **12 px**, pas 10. À 10 px sur cet écran, le crochet
+du « f », le point du « i » et le haut du « P » tenaient sur un seul pixel et se
+lisaient comme tronqués — ils ne l'étaient pas, mesuré : l'encre flottait au
+milieu de 16 px vides. C'était une question de définition, pas de découpe. Les
+lignes suivent à 21 px, et **les panneaux passent de 240 à 280 px de large** :
+agrandir le texte sans élargir la boîte aurait seulement déplacé le problème sur
+la troncature des noms de périphériques (« Ryzen HD Aud… éo analogique »).
 
 Le pourcentage a disparu des panneaux : la position de la jauge le dit déjà.
 Il reste dans l'OSD, où il *est* l'information.
@@ -231,7 +239,7 @@ listes disent la même chose et doivent se ressembler, d'où une fonction
 
 | Point | Choix |
 |---|---|
-| Largeur | 240px, comme le panneau son : deux surfaces de largeurs différentes sous la même pastille se remarquent |
+| Largeur | 280px, comme le panneau son : deux surfaces de largeurs différentes sous la même pastille se remarquent |
 | Barre | gris uniquement contrôleur éteint ou absent ; allumé sans appareil reste blanc, c'est le glyphe 󰂯 / 󰂱 qui dit le reste |
 | Scan | `bluetoothctl --timeout 20` — il s'arrête seul, une découverte oubliée tient la radio éveillée |
 | Appairage | pas de saisie de code : les appareils courants d'un laptop s'appairent sans, et `bluetoothctl` fournit son propre agent |
