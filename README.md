@@ -130,7 +130,8 @@ exécute ses `exec` avec le PATH de la session, qui ne contient pas
 lit jamais. Un bind vers un simple nom de commande installé là marche tant qu'on
 le teste depuis un terminal et échoue silencieusement au clavier.
 
-`quick-panel.py` fournit les panneaux son et luminosité (GTK4 + layer-shell).
+`quick-panel.py` fournit les panneaux son, luminosité et bluetooth, plus l'OSD
+des touches multimédia — un seul script, quatre modes (GTK4 + layer-shell).
 Ils tournent en démon dès le login et sont réveillés par `SIGUSR1`, ce qui ramène
 l'ouverture de ~500 ms à ~70 ms. Ils se referment seuls quand la souris en sort ;
 `notif-panel.sh` applique le même comportement au centre swaync, qui n'expose
@@ -367,6 +368,27 @@ TTY gardent une chaîne PAM intacte — c'est la porte de sortie en cas de
 problème. Et `optional` garantit qu'un échec du module ne peut jamais bloquer
 l'authentification.
 
+**Validé** : `secret-tool store` puis `lookup` passent en `rc=0` sans qu'aucun
+dialogue n'apparaisse, et la collection `Login` se déclare déverrouillée. C'est
+le seul test qui prouve quelque chose ici — l'absence de message d'erreur n'en
+est pas un, un trousseau manquant étant silencieux par nature : les applications
+se rabattent sur un stockage en clair sans se plaindre.
+
+**Le piège de la mi-session.** Un trousseau créé pendant que le démon tourne
+déjà laisse un état D-Bus bancal : le service annonce la collection mais l'objet
+n'existe pas, et toute écriture attend indéfiniment un prompteur qui ne s'affiche
+jamais.
+
+```
+No such secret collection at path: /org/freedesktop/secrets/collection/login
+```
+
+**Une reconnexion suffit à réparer** — les fichiers ne sont pas corrompus, il ne
+faut surtout pas les supprimer par réflexe. Corollaire : ne jamais créer le
+trousseau à la main depuis le prompteur `gcr`. Son mot de passe doit être celui
+de la session, ce que seul `pam_gnome_keyring.so` sait faire ; un coffre créé
+autrement ne se déverrouillera plus jamais tout seul.
+
 **Mise au point sur `kwallet.portal`**, pour ne pas repartir le chercher : ce
 portail n'est *pas* « déclaré sans rien derrière ». Le paquet `kwallet` est
 installé et fournit `ksecretd`, qui revendique bien `org.freedesktop.secrets`.
@@ -455,6 +477,39 @@ redémarrage complet de Hyprland, un `hyprctl reload` ne suffit pas.**
 - `arrakis-core` — laptop principal, machine pilote
 - PC fixe / homelab — à nommer
 
+## Vérifier une modification visuelle
+
+Rien n'est déclaré fait sans capture : plusieurs défauts de ce repo (icônes
+vides, désalignement, panneaux trop hauts) n'étaient visibles qu'à l'image. Trois
+pièges ont chacun coûté une conclusion fausse, autant les écrire.
+
+**`hyprctl` donne des coordonnées logiques, `grim` capture en pixels
+physiques.** L'écran est en `scale 1.5` : pour recadrer une capture sur un layer
+signalé en `520 46 240 58`, il faut multiplier par 1,5. Sans ça on recadre à côté
+et on croit la fenêtre absente.
+
+**Mesurer un alignement par rapport au fond du panneau, jamais par un seuil de
+luminosité absolu.** Le chevron est à 40 % d'opacité et passe sous le seuil : le
+détecteur accroche alors le bord arrondi de la surface et renvoie la même valeur
+pour toutes les lignes — un « 0 px d'écart » qui ne veut rien dire.
+
+**Un glyphe qui paraît tronqué ne l'est presque jamais.** Avant de toucher à la
+mise en page, relever l'étendue verticale de l'encre : si elle flotte au milieu
+de plusieurs pixels vides, c'est la définition qui manque, pas la hauteur. Les
+métriques de la police tranchent — c'est ainsi qu'a été trouvé le vrai défaut de
+`CommitMono`, qui déclare une descendante plus courte que ses propres jambages.
+
+Enfin, `pgrep -f` et `pkill -f` **matchent leur propre ligne de commande** quand
+on les lance depuis un shell non interactif : toujours filtrer, sinon on se
+compte comme vivant, ou on se tue soi-même.
+
 ## Reste à faire
 
+- `power-profiles-daemon` : bascule économie / équilibré / performance. waybar
+  embarque le module natif ; il manque le paquet et le service.
+- Écran de connexion `regreet`, aux couleurs du wallpaper, à la place de
+  `tuigreet`. Seule pièce qui écrirait hors de `$HOME`.
+- Gestion des écrans externes : profils de disposition et raccourci de bascule.
+  **Volontairement repoussé** — un seul écran est branché sur `arrakis-core`, on
+  livrerait du code dont aucun résultat n'est vérifiable.
 - Duplication sur le reste de la flotte une fois `arrakis-core` figée.
