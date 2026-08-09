@@ -200,6 +200,11 @@ SUNSET_TICK_S = 60
 # pour traverser la plage, et personne ne planifie un filtre au quart d'heure.
 SUNSET_STEP_MIN = 30
 
+# Largeur de l'interrupteur « Planifié ». Doit rester égale au `min-width` de
+# `switch.mini` dans la feuille CSS : c'est elle qui donne le retrait des lignes
+# d'heure, pour qu'elles s'alignent sur le libellé de l'interrupteur.
+SUNSET_SWITCH_W = 26
+
 # Le scan s'arrête de lui-même : `bluetoothctl --timeout` est le garde-fou.
 # Une découverte laissée active parce qu'on a oublié le panneau ouvert tient la
 # radio éveillée et se paie sur la batterie.
@@ -433,6 +438,56 @@ button.device.hot {
     font-family: "JetBrainsMono Nerd Font";
     font-size: 12px;
     color: alpha(#f5f5f7, 0.75);
+}
+
+/* --- Interrupteur de la planification -------------------------------
+ *
+ * Adwaita dessine le sien en 48x26 : trois fois la hauteur d'une ligne du
+ * tiroir. Tout est donc redéfini, et dans le même langage que les jauges —
+ * rail sombre au repos, rempli de blanc une fois armé. */
+switch.mini {
+    min-width: 26px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    border-radius: 100px;
+    background-image: none;
+    background-color: alpha(#f5f5f7, 0.16);
+}
+
+switch.mini:checked {
+    background-color: #f5f5f7;
+}
+
+switch.mini > slider {
+    min-width: 10px;
+    min-height: 10px;
+    margin: 2px;
+    border: none;
+    box-shadow: none;
+    border-radius: 100px;
+    background-image: none;
+    /* Éteint : pastille grise sur rail sombre. Armé : pastille sombre sur rail
+       blanc — c'est le contraste qui bascule, pas seulement la couleur. */
+    background-color: alpha(#f5f5f7, 0.55);
+}
+
+switch.mini:checked > slider {
+    background-color: @background;
+}
+
+/* Survol par la classe `hot` et non `:hover`, comme les autres contrôles : le
+   pseudo-état de GTK survit au masquage de la fenêtre, et le panneau étant un
+   démon, l'interrupteur garderait sa surbrillance d'une ouverture à l'autre. */
+switch.mini.hot {
+    background-color: alpha(#f5f5f7, 0.26);
+}
+
+switch.mini:checked.hot {
+    background-color: #ffffff;
 }
 """
 
@@ -837,10 +892,11 @@ class SliderRow(Gtk.Box):
         show_value: bool = True,
         trailing: Gtk.Widget | None = None,
     ):
-        # 8px de respiration : une fois la colonne du glyphe ramenée de 50 à
-        # 10px, c'est elle qui gagnait la place, pas l'espacement. Le resserrer
-        # en plus collait l'icône contre la jauge.
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # 12px de respiration : une fois la colonne du glyphe ramenée de 50 à
+        # 10px, c'est elle qui gagnait la place, pas l'espacement. À 8px le
+        # glyphe touchait presque le rail — la jauge est raccourcie d'autant,
+        # ce qui ne lui coûte rien et rend la colonne d'icônes lisible.
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.control = control
         self._syncing = False
 
@@ -1083,6 +1139,11 @@ class SunsetRow(Gtk.Box):
 
         self.glyph = Gtk.Label(label=ICON_CHEVRON_DOWN)
         self.glyph.add_css_class("chevron-glyph")
+        # Poussé à droite dans sa boîte. Les deux lignes s'alignent déjà par
+        # construction — la boîte horizontale s'en charge — mais un glyphe ne
+        # remplit pas la sienne : centré, son encre s'arrêtait visiblement avant
+        # le bout du rail du dessus, et c'est l'encre que l'œil compare.
+        self.glyph.set_xalign(1.0)
 
         self.toggle = Gtk.Button(child=self.glyph)
         self.toggle.add_css_class("flat")
@@ -1097,15 +1158,13 @@ class SunsetRow(Gtk.Box):
             self.control, mutable=False, show_value=False, trailing=self.toggle
         )
 
-        # La ligne « Planifié » est reconstruite à chaque bascule, les heures
-        # sont mises à jour en place : un stepper qu'on reclique ne doit pas
-        # perdre sa pastille de survol sous le curseur.
-        self.sched_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Les libellés d'heure sont mis à jour en place : un stepper qu'on
+        # reclique ne doit pas perdre sa pastille de survol sous le curseur.
         self.start_label = Gtk.Label()
         self.end_label = Gtk.Label()
 
         drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        drawer.append(self.sched_box)
+        drawer.append(self.schedule_row())
         drawer.append(self.time_row("début", "start", self.start_label))
         drawer.append(self.time_row("fin", "end", self.end_label))
 
@@ -1116,10 +1175,37 @@ class SunsetRow(Gtk.Box):
         self.append(self.slider)
         self.append(self.revealer)
 
-        self.rebuild_schedule()
         self.update_times()
 
     # -- Construction du tiroir -------------------------------------------
+
+    def schedule_row(self) -> Gtk.Box:
+        """« [—o] Planifié » : un interrupteur, pas une ligne à cliquer.
+
+        Le point des listes de périphériques dit « c'est celui-ci qui est
+        actif » parmi plusieurs ; ici il n'y a rien à choisir, seulement quelque
+        chose à armer. Un interrupteur montre les deux positions et sa cible est
+        franche, là où une ligne entière cliquable n'annonce pas qu'elle l'est."""
+        self.switch = Gtk.Switch()
+        self.switch.set_active(self.control.state["scheduled"])
+        self.switch.set_valign(Gtk.Align.CENTER)
+        self.switch.add_css_class("mini")
+        self.switch.set_can_focus(False)
+        self.switch.set_focus_on_click(False)
+        track_hover(self.switch)
+        self.switch.connect("notify::active", self.on_schedule_toggle)
+
+        label = Gtk.Label(label="Planifié", xalign=0.0)
+        label.add_css_class("device-name")
+        label.set_hexpand(True)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.append(self.switch)
+        row.append(label)
+        # Le tiroir s'ouvre au ras de la jauge : sans cette marge, le haut du
+        # « P » de Planifié est rogné par le bord du révélateur.
+        row.set_margin_top(3)
+        return row
 
     def time_row(self, title: str, key: str, label: Gtk.Label) -> Gtk.Box:
         """« début  −  21:00  + » : réglage à la souris seule.
@@ -1128,9 +1214,11 @@ class SunsetRow(Gtk.Box):
         ferme dès que la souris en sort, un champ de texte y serait un piège."""
         name = Gtk.Label(label=title, xalign=0.0)
         name.add_css_class("device-name")
-        # Même retrait que `note_row` : les lignes du tiroir s'alignent sur le
-        # texte des lignes de périphérique, pas sur leur point.
-        name.set_margin_start(18)
+        # Aligné sur le texte « Planifié », soit la largeur de l'interrupteur
+        # plus l'espacement de sa ligne. Les heures dépendent de la
+        # planification : les décaler moins que leur propre titre inverserait la
+        # hiérarchie qu'on lit dans le tiroir.
+        name.set_margin_start(SUNSET_SWITCH_W + 8)
         name.set_hexpand(True)
 
         label.add_css_class("value")
@@ -1156,24 +1244,14 @@ class SunsetRow(Gtk.Box):
         track_hover(button)
         return button
 
-    def rebuild_schedule(self) -> None:
-        clear_children(self.sched_box)
-        armed = self.control.state["scheduled"]
-        # Le point veut déjà dire « c'est celui-ci qui est actif » dans les
-        # panneaux son et bluetooth : rien de nouveau à apprendre ici.
-        self.sched_box.append(
-            device_row("Planifié", armed, self.on_schedule_toggle)
-        )
-
     def update_times(self) -> None:
         self.start_label.set_text(minutes_to_text(self.control.state["start"]))
         self.end_label.set_text(minutes_to_text(self.control.state["end"]))
 
     # -- Interaction -------------------------------------------------------
 
-    def on_schedule_toggle(self) -> None:
-        self.control.set_scheduled(not self.control.state["scheduled"])
-        self.rebuild_schedule()
+    def on_schedule_toggle(self, switch: Gtk.Switch, _pspec) -> None:
+        self.control.set_scheduled(switch.get_active())
 
     def on_shift(self, key: str, delta: int) -> None:
         self.control.shift(key, delta)
@@ -1184,7 +1262,9 @@ class SunsetRow(Gtk.Box):
 
     def set_expanded(self, expanded: bool) -> None:
         if expanded:
-            self.rebuild_schedule()
+            # L'état a pu changer sans passer par l'interrupteur : la
+            # planification s'applique aussi quand le panneau est fermé.
+            self.switch.set_active(self.control.state["scheduled"])
             self.update_times()
         self.revealer.set_reveal_child(expanded)
         self.glyph.set_text(ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN)

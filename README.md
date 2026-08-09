@@ -172,16 +172,25 @@ température basse réchauffe — vrai en physique, contre-intuitif à l'usage. 
 correspondance tient en une ligne : 0 % → `identity`, sinon 6500 K → 2500 K.
 
 La jauge du bas plus le chevron occupent exactement la largeur de la jauge du
-haut — **mesuré : 0 px d'écart** — et aucune largeur n'est calculée pour ça,
-c'est la boîte horizontale qui le donne. Le glyphe ☾ n'est pas cliquable :
-contrairement au son, il n'y a pas d'état « coupé » à retrouver, la jauge à zéro
-*est* l'extinction.
+haut, et aucune largeur n'est calculée pour ça : c'est la boîte horizontale qui
+le donne. Le chevron est poussé à droite dans sa boîte, parce qu'un glyphe ne
+remplit pas la sienne et que c'est l'encre que l'œil compare. Ce qui dépasse
+encore à l'image est la **poignée** de la jauge du haut, qui déborde de son rail
+d'un rayon — un débordement propre à la position 100 %, pas un désalignement.
 
-Le chevron déplie la planification : une ligne « Planifié » dont le point dit si
-elle est armée — le point veut déjà dire ça dans les panneaux son et bluetooth —
-puis les heures de début et de fin, par pas de 30 min. Réglage à la souris
-seule, et ce n'est pas un oubli : le panneau se ferme dès que la souris en sort,
-un champ de saisie y serait un piège.
+Le glyphe ☾ n'est pas cliquable : contrairement au son, il n'y a pas d'état
+« coupé » à retrouver, la jauge à zéro *est* l'extinction.
+
+Le chevron déplie la planification : un **interrupteur** « Planifié », puis les
+heures de début et de fin, par pas de 30 min. Un interrupteur et non une ligne à
+cliquer comme dans les listes de périphériques : là-bas le point marque un choix
+parmi plusieurs, ici il n'y a rien à choisir, seulement quelque chose à armer —
+et une ligne entière cliquable n'annonce pas qu'elle l'est. Les heures sont
+retraitées sur le libellé de l'interrupteur : elles en dépendent, les décaler
+moins que leur propre titre inverserait la hiérarchie.
+
+Réglage à la souris seule, et ce n'est pas un oubli : le panneau se ferme dès
+que la souris en sort, un champ de saisie y serait un piège.
 
 **Deux pièges consignés.**
 
