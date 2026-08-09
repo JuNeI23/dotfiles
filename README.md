@@ -414,9 +414,17 @@ prennent sans SHIFT (`SUPER+&`, `SUPER+é`, …).
 | `SUPER+SHIFT+flèches` | déplacer la fenêtre |
 | `SUPER+CTRL+flèches` | redimensionner |
 | `SUPER+clic gauche / droit` | déplacer / redimensionner à la souris |
+| `ALT+Tab` / `ALT+SHIFT+Tab` | fenêtre suivante / précédente du workspace |
 | `SUPER+S` / `SUPER+CTRL+S` | afficher le scratchpad / y envoyer la fenêtre |
 | `SUPER+SHIFT+R` | recharger Hyprland |
 | `SUPER+SHIFT+M` | quitter Hyprland |
+
+L'alt-tab est volontairement **sans `bringactivetotop`**, contrairement à la
+recette qui circule pour Hyprland. Mesuré ici : ce dispatcher remonte la fenêtre
+flottante dans la liste interne, donc il change l'ordre que `cyclenext` parcourt
+— une pression sur deux ne faisait plus rien. Et il ne sert à rien, Hyprland 0.56
+faisant déjà passer une flottante devant au seul focus. Deux binds au lieu de
+quatre, et un cycle régulier dans les deux sens.
 
 `SUPER+SHIFT+M` et non `SUPER+M` : l'ancien raccourci était collé à `SUPER+L`
 (verrouiller) et fermait la session sans confirmation.
