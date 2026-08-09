@@ -79,7 +79,7 @@ REQUIRED=(
     "awww:awww" "wal:python-pywal16" "swaync:swaync" "hypridle:hypridle"
     "hyprlock:hyprlock" "cliphist:cliphist" "wl-copy:wl-clipboard"
     "eza:eza" "grim:grim" "brightnessctl:brightnessctl" "wpctl:wireplumber"
-    "bluetoothctl:bluez-utils"
+    "bluetoothctl:bluez-utils" "gnome-keyring-daemon:gnome-keyring"
 )
 
 # --- Vérifications préalables --------------------------------------------

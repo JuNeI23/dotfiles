@@ -255,6 +255,65 @@ l'est entre deux appuis — l'animation serait restée figée en chemin.
 **5 min**, écran éteint à **5 min 30**, suspension à **30 min**. `grace = 0` sur
 hyprlock : le mot de passe est exigé immédiatement.
 
+### Énergie — extinction propre (`battery-guard.sh`)
+
+Sous **3 %** sur batterie, une notification critique annonce l'extinction, puis
+la machine s'éteint **60 secondes plus tard**. Rebrancher le secteur pendant ce
+délai annule tout : la notification critique est alors *remplacée* par un accusé
+discret plutôt que doublée. Le script sonde toutes les 60 s, et toutes les 15 s
+sous 10 % — à 3 % près, une fenêtre aveugle d'une minute est trop large.
+
+**Pourquoi éteindre et non mettre en veille.** L'hibernation est impossible
+ici : aucun swap (`swapon` ne renvoie rien) et pas de `resume=` dans
+`/proc/cmdline`, donc nulle part où écrire la RAM. Et la seule veille disponible
+est `s2idle` (`/sys/power/mem_sleep`), qui continue de consommer : s'endormir à
+3 % viderait le reste et perdrait tout au réveil. L'extinction ferme les
+applications proprement — c'est le seul geste sûr sur cette machine.
+
+Pas de palier d'avertissement à 20 % ou 10 % : la LED du bouton d'alimentation
+clignote déjà sous 20 %, le matériel fait ce travail.
+
+**Piège à ne pas reproduire :** la batterie s'appelle **`BAT1`** sur ce laptop,
+pas `BAT0`. Le script résout le chemin par glob et **sort en silence** s'il n'y
+a aucune batterie — `common/` est partagé avec le homelab, où des machines fixes
+chargent le même fichier.
+
+### Trousseau (`gnome-keyring`)
+
+`org.freedesktop.secrets` — le nom sous lequel les applications rangent jetons
+et mots de passe — n'avait **aucun propriétaire ni activation D-Bus** :
+
+```
+$ busctl --user call … GetNameOwner s org.freedesktop.secrets
+Call failed: The name does not have an owner
+```
+
+VSCodium passe par `libsecret` : faute de coffre, ses jetons finissaient en
+clair dans son propre dossier. `gnome-keyring` fournit le service et PAM
+l'ouvre avec la session, sans mot de passe supplémentaire. Les deux lignes vont
+dans `/etc/pam.d/greetd` — **après** l'`include` qui collecte le mot de passe,
+sinon le module n'a rien à intercepter :
+
+```
+auth       optional     pam_gnome_keyring.so
+session    optional     pam_gnome_keyring.so auto_start
+```
+
+`greetd` et non `system-login` : seule la connexion graphique est touchée, les
+TTY gardent une chaîne PAM intacte — c'est la porte de sortie en cas de
+problème. Et `optional` garantit qu'un échec du module ne peut jamais bloquer
+l'authentification.
+
+**Mise au point sur `kwallet.portal`**, pour ne pas repartir le chercher : ce
+portail n'est *pas* « déclaré sans rien derrière ». Le paquet `kwallet` est
+installé et fournit `ksecretd`, qui revendique bien `org.freedesktop.secrets`.
+Mais le fichier porte `UseIn=kde` et `hyprland-portals.conf` impose
+`default=hyprland;gtk` : il n'est **jamais sélectionné** dans cette session.
+`ksecretd` a été écarté parce qu'il n'est activable que sous
+`org.kde.secretservicecompat` — il ne démarrerait donc jamais seul sous le nom
+que les applications interrogent — et qu'il ferait surgir un dialogue Qt/KDE
+dans une session entièrement GTK.
+
 ### Presse-papiers
 
 `cliphist` alimenté en continu par deux watchers `wl-paste` (texte et image),
