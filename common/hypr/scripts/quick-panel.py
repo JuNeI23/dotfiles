@@ -1195,17 +1195,34 @@ class SunsetRow(Gtk.Box):
         track_hover(self.switch)
         self.switch.connect("notify::active", self.on_schedule_toggle)
 
-        label = Gtk.Label(label="Planifié", xalign=0.0)
-        label.add_css_class("device-name")
-        label.set_hexpand(True)
+        self.sched_label = Gtk.Label(label="Planifié", xalign=0.0)
+        self.sched_label.add_css_class("device-name")
+        self.sched_label.set_hexpand(True)
+        self.mark_label()
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row.append(self.switch)
-        row.append(label)
-        # Le tiroir s'ouvre au ras de la jauge : sans cette marge, le haut du
-        # « P » de Planifié est rogné par le bord du révélateur.
+        row.append(self.sched_label)
+        # Respiration au-dessus du tiroir, qui s'ouvre sinon au ras de la jauge.
         row.set_margin_top(3)
+        # Même hauteur imposée que les lignes d'heure, et pour la même raison :
+        # laissée libre, la ligne prend celle de l'interrupteur (16px), qui est
+        # inférieure à celle du texte — les hampes du « P » et l'accent du « é »
+        # étaient alors rognés. La marge ne réglait rien, c'est une question de
+        # hauteur et non de position.
+        row.set_size_request(-1, 19)
         return row
+
+    def mark_label(self) -> None:
+        """Le libellé passe au blanc franc quand la planification est armée.
+
+        `.device-name.current` dit déjà « celui-ci est actif » dans les listes de
+        périphériques : l'interrupteur montre la position, la couleur confirme
+        l'état sans qu'on ait à interpréter un rail."""
+        if self.control.state["scheduled"]:
+            self.sched_label.add_css_class("current")
+        else:
+            self.sched_label.remove_css_class("current")
 
     def time_row(self, title: str, key: str, label: Gtk.Label) -> Gtk.Box:
         """« début  −  21:00  + » : réglage à la souris seule.
@@ -1252,6 +1269,7 @@ class SunsetRow(Gtk.Box):
 
     def on_schedule_toggle(self, switch: Gtk.Switch, _pspec) -> None:
         self.control.set_scheduled(switch.get_active())
+        self.mark_label()
 
     def on_shift(self, key: str, delta: int) -> None:
         self.control.shift(key, delta)
@@ -1265,6 +1283,7 @@ class SunsetRow(Gtk.Box):
             # L'état a pu changer sans passer par l'interrupteur : la
             # planification s'applique aussi quand le panneau est fermé.
             self.switch.set_active(self.control.state["scheduled"])
+            self.mark_label()
             self.update_times()
         self.revealer.set_reveal_child(expanded)
         self.glyph.set_text(ICON_CHEVRON_UP if expanded else ICON_CHEVRON_DOWN)

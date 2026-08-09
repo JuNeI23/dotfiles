@@ -181,8 +181,10 @@ d'un rayon — un débordement propre à la position 100 %, pas un désalignemen
 Le glyphe ☾ n'est pas cliquable : contrairement au son, il n'y a pas d'état
 « coupé » à retrouver, la jauge à zéro *est* l'extinction.
 
-Le chevron déplie la planification : un **interrupteur** « Planifié », puis les
-heures de début et de fin, par pas de 30 min. Un interrupteur et non une ligne à
+Le chevron déplie la planification : un **interrupteur** « Planifié » dont le
+libellé passe au blanc franc une fois armé — l'interrupteur montre la position,
+la couleur confirme l'état — puis les heures de début et de fin, par pas de
+30 min. Un interrupteur et non une ligne à
 cliquer comme dans les listes de périphériques : là-bas le point marque un choix
 parmi plusieurs, ici il n'y a rien à choisir, seulement quelque chose à armer —
 et une ligne entière cliquable n'annonce pas qu'elle l'est. Les heures sont
