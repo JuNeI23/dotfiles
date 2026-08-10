@@ -130,8 +130,8 @@ exécute ses `exec` avec le PATH de la session, qui ne contient pas
 lit jamais. Un bind vers un simple nom de commande installé là marche tant qu'on
 le teste depuis un terminal et échoue silencieusement au clavier.
 
-`quick-panel.py` fournit les panneaux son, luminosité et bluetooth, plus l'OSD
-des touches multimédia — un seul script, quatre modes (GTK4 + layer-shell).
+`quick-panel.py` fournit les panneaux son, luminosité, bluetooth et énergie, plus
+l'OSD des touches multimédia — un seul script, cinq modes (GTK4 + layer-shell).
 Ils tournent en démon dès le login et sont réveillés par `SIGUSR1`, ce qui ramène
 l'ouverture de ~500 ms à ~70 ms. Ils se referment seuls quand la souris en sort ;
 `notif-panel.sh` applique le même comportement au centre swaync, qui n'expose
@@ -342,6 +342,43 @@ pas `BAT0`. Le script résout le chemin par glob et **sort en silence** s'il n'y
 a aucune batterie — `common/` est partagé avec le homelab, où des machines fixes
 chargent le même fichier.
 
+### Profils d'énergie (`power-profiles-daemon`)
+
+Un clic sur la **pastille batterie** ouvre la liste des profils — Économie,
+Équilibré, Performance — un par ligne, avec un point sur celui qui est actif.
+Choisir en applique un autre.
+
+**Pas de module dans la barre**, alors que waybar en fournit un nativement : ce
+serait une icône de plus pour une information déjà portée par l'icône batterie,
+et le clic sur celle-ci ne servait à rien jusqu'ici. Le panneau réutilise
+exactement la liste du sélecteur audio et du bluetooth — le point y dit déjà
+« c'est celui-ci, parmi plusieurs ». Aucune CSS nouvelle.
+
+Pas de ligne de tête ni de glyphe non plus, contrairement au panneau bluetooth :
+il n'y a rien à allumer ici, un profil est toujours en vigueur et on ne fait
+qu'en changer. Le panneau est donc exactement ce qu'il montre. Il garde en
+revanche les 280 px des autres : quatre surfaces pendent de la même pastille,
+une plus étroite se remarquerait en passant de l'une à l'autre.
+
+L'ordre est **du plus sobre au plus gourmand**, alors que `powerprofilesctl
+list` les rend dans l'ordre inverse : une liste de réglages se lit comme une
+jauge, minimum à gauche — ici en haut.
+
+Vérifié : passer sur Économie fait suivre les deux étages du matériel,
+`/sys/firmware/acpi/platform_profile` → `low-power` et l'`energy_performance_
+preference` de `amd-pstate` → `power`.
+
+**Dégradation.** Paquet absent, la ligne dit « power-profiles-daemon absent » ;
+binaire présent mais service muet, « service d'énergie arrêté ». Le panneau reste
+ouvrable dans les deux cas — `common/` est partagé avec des machines qui n'ont
+pas forcément le paquet.
+
+**Piège à ne pas reproduire :** `run()` termine par un `.strip()` global, qui
+rogne l'indentation de la **première ligne seulement**. Un motif qui reconnaissait
+les profils à leurs deux espaces de tête les trouvait donc tous sauf celui du
+haut — `performance` manquait au panneau, sans aucun message. Le motif s'applique
+maintenant à la ligne déjà débarrassée de son indentation.
+
 ### Trousseau (`gnome-keyring`)
 
 `org.freedesktop.secrets` — le nom sous lequel les applications rangent jetons
@@ -483,10 +520,19 @@ Rien n'est déclaré fait sans capture : plusieurs défauts de ce repo (icônes
 vides, désalignement, panneaux trop hauts) n'étaient visibles qu'à l'image. Trois
 pièges ont chacun coûté une conclusion fausse, autant les écrire.
 
-**`hyprctl` donne des coordonnées logiques, `grim` capture en pixels
-physiques.** L'écran est en `scale 1.5` : pour recadrer une capture sur un layer
-signalé en `520 46 240 58`, il faut multiplier par 1,5. Sans ça on recadre à côté
-et on croit la fenêtre absente.
+**`grim -g` prend des coordonnées logiques et rend l'image en pixels
+physiques.** Les deux à la fois, et c'est ce qui trompe : un layer signalé par
+`hyprctl` en `500 46 280 75` se recadre avec ces valeurs telles quelles, mais
+l'image obtenue fait 1,5 fois plus — `-g "500,46 280x75"` sur cet écran en
+`scale 1.5` donne un PNG de 420×112. Multiplier les coordonnées par 1,5 « pour
+compenser » recadre à côté, sur le fond d'écran, et fait conclure que la surface
+n'est pas là. Vérifier au besoin que la taille du PNG vaut bien 1,5 fois la
+géométrie demandée : c'est la preuve qu'on a visé juste.
+
+Corollaire pratique : le panneau se referme seul 2,5 s après ouverture s'il n'est
+jamais survolé, ce qui laisse peu de marge pour capturer. `hyprctl dispatch
+movecursor <x> <y>` en coordonnées logiques, au centre de la surface, le maintient
+ouvert aussi longtemps qu'il faut.
 
 **Mesurer un alignement par rapport au fond du panneau, jamais par un seuil de
 luminosité absolu.** Le chevron est à 40 % d'opacité et passe sous le seuil : le
@@ -505,8 +551,6 @@ compte comme vivant, ou on se tue soi-même.
 
 ## Reste à faire
 
-- `power-profiles-daemon` : bascule économie / équilibré / performance. waybar
-  embarque le module natif ; il manque le paquet et le service.
 - Écran de connexion `regreet`, aux couleurs du wallpaper, à la place de
   `tuigreet`. Seule pièce qui écrirait hors de `$HOME`.
 - Gestion des écrans externes : profils de disposition et raccourci de bascule.

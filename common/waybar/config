@@ -74,7 +74,8 @@
       "warning": 30,
       "critical": 15
     },
-    "tooltip": false
+    "tooltip": false,
+    "on-click": "/home/duke-junei/.config/hypr/scripts/quick-panel.py power"
   },
   "custom/date": {
     "exec": "/home/duke-junei/.config/waybar/scripts/date.py",

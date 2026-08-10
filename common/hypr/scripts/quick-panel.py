@@ -4,6 +4,7 @@
     quick-panel.py sound        bascule le panneau son (sortie + entrée)
     quick-panel.py brightness   bascule le panneau luminosité
     quick-panel.py bluetooth    bascule le panneau bluetooth
+    quick-panel.py power        bascule le panneau des profils d'énergie
     quick-panel.py osd          affiche l'OSD du dernier contrôle demandé
     quick-panel.py <mode> --daemon
                                 démarre le démon sans afficher le panneau
@@ -27,6 +28,7 @@ Construit avec GTK4 + gtk4-layer-shell, déjà présents sur la machine.
 Les couleurs viennent de la palette pywal du wallpaper courant, comme la barre.
 """
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -86,10 +88,10 @@ def parse_mode() -> str:
 
 _MODE = parse_mode()
 
-if _MODE not in ("sound", "brightness", "bluetooth", "osd"):
+if _MODE not in ("sound", "brightness", "bluetooth", "power", "osd"):
     print(
         f"usage: {Path(sys.argv[0]).name} "
-        "[sound|brightness|bluetooth|osd] [--daemon]",
+        "[sound|brightness|bluetooth|power|osd] [--daemon]",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -1626,6 +1628,101 @@ class BluetoothPanel(Gtk.Box):
             self.found_list.append(row)
 
 
+# ── Profils d'énergie (power-profiles-daemon) ─────────────────────────
+
+# Ordre d'affichage : du plus sobre au plus gourmand. `powerprofilesctl list`
+# les rend dans l'ordre inverse, mais une liste de réglages se lit du moins au
+# plus — comme une jauge, dont la gauche est toujours le minimum.
+POWER_PROFILES = (
+    ("power-saver", "Économie"),
+    ("balanced", "Équilibré"),
+    ("performance", "Performance"),
+)
+
+# Une ligne de profil dans `powerprofilesctl list` : une étoile pour l'actif,
+# puis le nom suivi de deux-points en fin de ligne. Les lignes de détail
+# (`CpuDriver:  amd_pstate`, `Degraded:  no`) portent une valeur après les
+# deux-points, et l'ancre de fin les écarte.
+#
+# Le motif s'applique à la ligne *débarrassée de son indentation*, et non à la
+# ligne brute. `run()` termine par un `.strip()` global, qui rogne l'indentation
+# de la première ligne seulement : un motif qui compte sur les deux espaces de
+# tête reconnaissait tous les profils sauf celui du haut — `performance` ici,
+# absent du panneau sans le moindre message.
+_PP_RE = re.compile(r"^(?P<active>\*\s+)?(?P<name>[A-Za-z0-9_-]+):$")
+
+
+def power_profiles() -> tuple | None:
+    """(nom, actif) pour chaque profil offert, ou None si le service ne répond pas.
+
+    Un seul appel plutôt qu'un `list` doublé d'un `get` : la sortie de `list`
+    marque déjà l'actif d'une étoile, et chaque appel est un processus de plus
+    dans une resynchronisation qui tourne en continu."""
+    out = run("powerprofilesctl", "list")
+    if not out:
+        return None
+    found = [
+        (m["name"], m["active"] is not None)
+        for line in out.splitlines()
+        if (m := _PP_RE.match(line.strip()))
+    ]
+    if not found:
+        return None
+    # Les profils connus d'abord, dans notre ordre ; les autres à la suite. Un
+    # pilote peut en exposer d'autres — les ignorer les rendrait invisibles et
+    # impossibles à quitter depuis le panneau.
+    known = [name for name, _ in POWER_PROFILES]
+    return tuple(
+        sorted(found, key=lambda p: known.index(p[0]) if p[0] in known else len(known))
+    )
+
+
+class PowerPanel(Gtk.Box):
+    """Les profils d'énergie, un par ligne, point sur celui qui est actif.
+
+    Pas de ligne de tête ni de glyphe : contrairement au bluetooth, il n'y a
+    rien à allumer ici — un profil est toujours en vigueur, on ne fait qu'en
+    choisir un autre. Le panneau est donc exactement ce qu'il montre, une liste
+    de choix, et reprend telle quelle celle du sélecteur audio."""
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.shown: tuple | None = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        # `shutil.which` fait partie de la clé : sans lui, un paquet installé en
+        # cours de session n'apparaîtrait qu'au prochain changement de profil,
+        # c'est-à-dire jamais puisqu'il n'y en a aucun à changer.
+        state = (shutil.which("powerprofilesctl") is not None, power_profiles())
+        if state != self.shown:
+            self.shown = state
+            self.rebuild(state)
+
+    def rebuild(self, state: tuple) -> None:
+        installed, profiles = state
+        clear_children(self)
+
+        if not installed:
+            self.append(note_row("power-profiles-daemon absent"))
+            return
+        if profiles is None:
+            self.append(note_row("service d'énergie arrêté"))
+            return
+
+        labels = dict(POWER_PROFILES)
+        for name, active in profiles:
+            self.append(
+                device_row(
+                    labels.get(name, name), active, lambda n=name: self.on_pick(n)
+                )
+            )
+
+    def on_pick(self, name: str) -> None:
+        run("powerprofilesctl", "set", name)
+        self.refresh()
+
+
 # ── Application ───────────────────────────────────────────────────────
 
 
@@ -1686,6 +1783,12 @@ class QuickPanel(Gtk.Application):
             # d'appareils, et deux surfaces de largeurs différentes sous la
             # même pastille se remarquent.
             self.rows = [BluetoothPanel()]
+            width = 280
+        elif self.mode == "power":
+            # Trois libellés courts tiendraient dans bien moins, mais les quatre
+            # panneaux pendent de la même pastille : une surface plus étroite
+            # que ses voisines se remarquerait au passage de l'une à l'autre.
+            self.rows = [PowerPanel()]
             width = 280
         elif self.is_osd:
             # Les trois contrôles sont construits d'avance et une seule ligne
