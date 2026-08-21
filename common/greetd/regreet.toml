@@ -1,0 +1,62 @@
+# Écran de connexion ReGreet — déployé vers /etc/greetd/regreet.toml
+#
+# Copié et non lié : ce fichier appartient au paquet `greetd-regreet`, et
+# l'utilisateur `greeter` ne peut de toute façon pas lire /home. Une mise à jour
+# du paquet déposera un `.pacnew` à côté sans rien écraser.
+#
+# L'apparence proprement dite est dans regreet.css ; ici, seulement ce que le
+# CSS ne peut pas atteindre.
+
+# Le nom d'utilisateur et la session restent demandés. `true` réutiliserait les
+# derniers choix sans rien afficher : sur une machine à un seul compte le gain
+# est nul, et le jour où l'on veut ouvrir une autre session il n'y a plus aucun
+# moyen de le dire.
+skip_selection = false
+
+[background]
+# Copie du wallpaper courant, déposée par deploy.sh. `greeter` ne peut pas lire
+# le dépôt : pointer directement vers theme/wallpapers/ donnerait un écran noir.
+#
+# Sans extension volontairement : la flotte mélange JPEG et PNG, et GTK
+# reconnaît le format au contenu. Un « background.jpg » contenant un PNG
+# fonctionnerait, mais mentirait à la première relecture.
+path = "/etc/greetd/background"
+# "Cover" et non "Contain" : l'image remplit l'écran quitte à déborder, là où
+# "Contain" laisserait deux bandes noires dès que le rapport ne tombe pas juste.
+fit = "Cover"
+
+[GTK]
+application_prefer_dark_theme = true
+
+# JetBrainsMono plutôt que CommitMono, qui est pourtant la police d'interface
+# de la session : CommitMono déclare une descendante plus courte que ses propres
+# jambages, et les « g », « j » et « p » sortent de leur boîte. Sur un écran
+# qu'on ne peut corriger qu'en rebootant, autant prendre celle qui n'a pas ce
+# défaut. 12 et non 9 : on lit cet écran de plus loin qu'une fenêtre.
+font_name = "JetBrainsMono Nerd Font 12"
+
+icon_theme_name = "Papirus-Dark"
+cursor_theme_name = "Adwaita"
+cursor_blink = true
+
+# Le thème GTK reste Adwaita nu : les couleurs viennent des `@define-color` que
+# deploy.sh place en tête du CSS, exactement comme pour les applications de la
+# session. Nommer un thème installé ici le ferait diverger du reste.
+theme_name = "Adwaita"
+
+[appearance]
+# Aucun message d'accueil. Un « Welcome back! » au-dessus d'un champ de mot de
+# passe n'apprend rien à personne, et la direction visuelle de la flotte écarte
+# tout libellé qui ne sert pas.
+greeting_msg = ""
+
+[commands]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[widget.clock]
+# Jour abrégé, date, heure — le même ordre que la pastille de la barre, pour
+# que l'écran de connexion et la session ne se contredisent pas.
+format = "%a %d %b  %H:%M"
+resolution = "1s"
+label_width = 220

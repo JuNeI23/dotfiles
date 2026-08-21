@@ -1,0 +1,185 @@
+/* Écran de connexion — partie propre au greeter.
+ *
+ * Ce fichier n'est pas autonome : `deploy.sh` le fait précéder de la palette
+ * pywal (~/.cache/wal/colors-gtk.css) puis du mappage libadwaita de la flotte
+ * (common/gtk-4.0/gtk.css), et écrit le tout dans /etc/greetd/regreet.css.
+ * Les trois morceaux sont concaténés et non importés : en GTK, `@define-color`
+ * ne franchit pas les frontières entre fournisseurs de style, et un @import
+ * vers le dossier personnel serait de toute façon illisible pour `greeter`.
+ *
+ * Conséquence utile : le greeter et la session partagent une seule définition
+ * de couleurs. Changer de wallpaper les déplace ensemble.
+ *
+ * ReGreet ne nomme aucun de ses widgets — les `#[name = ...]` de sa source sont
+ * des champs relm4, pas des noms GTK. Il n'existe donc pas de sélecteur `#id`
+ * ici : tout passe par les classes (`.background`, `.suggested-action`,
+ * `.destructive-action`) et par la structure.
+ */
+
+/* Le fond est une GtkPicture qui couvre l'écran ; la fenêtre ne peint qu'en
+ * dessous, et sert de repli si l'image manque. */
+window {
+    background-color: @wal_bg;
+    color: #ffffff;
+}
+
+/* --- Surfaces ---------------------------------------------------------
+ * Même traitement que les panneaux de la barre : fond pywal, pas de bordure,
+ * 14px d'arrondi. Un liseré clair d'un pixel dessinerait un contour net qui
+ * jure avec le reste de la flotte.
+ *
+ * Légèrement translucide, contrairement aux panneaux : ceux-ci se posent sur
+ * des fenêtres quelconques, celui-ci sur une photo qu'on a choisie. Un aplat
+ * opaque au milieu de l'écran l'aurait masquée pile au centre.
+ */
+frame.background {
+    background-color: alpha(@wal_bg, 0.85);
+    border: none;
+    border-radius: 14px;
+    color: #ffffff;
+}
+
+/* L'horloge est la seule des deux surfaces dont l'enfant direct est un
+ * libellé — c'est ce qui permet de la distinguer de la carte de connexion,
+ * faute de nom. Elle pend du bord haut de l'écran (ReGreet lui retire ses
+ * arrondis supérieurs en style « inline », qu'aucune feuille ne peut annuler),
+ * d'où un rembourrage manuel pour que l'heure ne colle pas au bord. */
+frame.background > label {
+    padding: 8px 20px 10px 20px;
+    color: #ffffff;
+}
+
+/* --- Libellés ---------------------------------------------------------
+ * « User: », « Session: » et le bandeau de message. Ils accompagnent les
+ * champs sans les concurrencer : le blanc franc est réservé à ce que
+ * l'utilisateur a saisi ou choisi. */
+grid > label {
+    color: alpha(#ffffff, 0.62);
+}
+
+/* --- Champs de saisie -------------------------------------------------
+ * Pas de bordure ni d'ombre portée : la zone se signale par un fond un peu
+ * plus clair que la carte, comme les jauges des panneaux se signalent par leur
+ * sillon. */
+entry,
+passwordentry,
+button.combo,
+combobox button {
+    background-color: alpha(#ffffff, 0.07);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    border-radius: 10px;
+    min-height: 36px;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+entry:focus-within,
+passwordentry:focus-within {
+    background-color: alpha(#ffffff, 0.13);
+    box-shadow: none;
+}
+
+/* Le texte de substitution des champs vides, et l'œil du champ de mot de
+ * passe, suivent la même hiérarchie que les libellés. */
+entry placeholder,
+passwordentry image {
+    color: alpha(#ffffff, 0.45);
+}
+
+/* --- Boutons ----------------------------------------------------------
+ * Connexion : l'accent tiré du wallpaper. `wal_accent_fg` n'est pas une
+ * couleur de la palette mais un calcul de contraste de gen-theme.py — du
+ * quasi-noir sur un accent clair, du blanc sur un accent sombre. Une couleur
+ * de texte fixe rendait le libellé illisible sur les wallpapers sableux. */
+button.suggested-action {
+    background-color: @wal_accent;
+    background-image: none;
+    color: @wal_accent_fg;
+    border: none;
+    box-shadow: none;
+    border-radius: 10px;
+    min-height: 36px;
+    padding-left: 20px;
+    padding-right: 20px;
+}
+
+button.suggested-action:hover {
+    background-color: mix(@wal_accent, #ffffff, 0.15);
+}
+
+/* Redémarrer / Éteindre. ReGreet les marque `destructive-action`, ce qui leur
+ * vaut le rouge vif de libadwaita : deux pavés d'alerte permanents en bas d'un
+ * écran où il ne se passe rien d'alarmant. Ils redeviennent plats et discrets,
+ * comme les boutons des panneaux — ce sont des sorties, pas des avertissements.
+ */
+button.destructive-action {
+    background-color: transparent;
+    background-image: none;
+    color: alpha(#ffffff, 0.55);
+    border: none;
+    box-shadow: none;
+    border-radius: 10px;
+    min-height: 32px;
+    padding-left: 18px;
+    padding-right: 18px;
+}
+
+button.destructive-action:hover {
+    background-color: alpha(#ffffff, 0.12);
+    color: #ffffff;
+}
+
+/* « Annuler », qui n'apparaît que pendant la saisie du mot de passe. */
+button {
+    border: none;
+    box-shadow: none;
+    border-radius: 10px;
+}
+
+/* Les crayons de saisie manuelle : ronds et plats, comme les glyphes
+ * cliquables des panneaux. */
+togglebutton {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 100px;
+    color: alpha(#ffffff, 0.62);
+    min-width: 36px;
+    min-height: 36px;
+}
+
+togglebutton:hover {
+    background-color: alpha(#ffffff, 0.12);
+    color: #ffffff;
+}
+
+togglebutton:checked {
+    background-color: alpha(#ffffff, 0.18);
+    color: #ffffff;
+}
+
+/* --- Messages ---------------------------------------------------------
+ * Le bandeau qui annonce un mot de passe refusé. C'est le seul endroit de
+ * l'écran où une couleur d'alerte est méritée. */
+infobar {
+    background-color: transparent;
+}
+
+infobar > revealer > box {
+    background-color: alpha(@wal_bg, 0.85);
+    border: none;
+    border-radius: 14px;
+    padding: 4px 10px;
+}
+
+infobar label {
+    color: #ffffff;
+}
+
+infobar.error > revealer > box {
+    background-color: alpha(#c0392b, 0.90);
+}
