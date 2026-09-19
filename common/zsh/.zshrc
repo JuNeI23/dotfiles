@@ -47,5 +47,5 @@ export HYPRSHOT_DIR=~/Documents/Photos/Screenshots
 # Support PyWal
 (cat ~/.cache/wal/sequences &)
 
-PS1="%F{$color9}%~ >%f "
+PS1="%F{$color14}%~ >%f "
 #PS1='${JAUNE}%m${JAUNE}@${JAUNE}%n ${ORANGE}%~ ${JAUNE}: ${SABLE}'

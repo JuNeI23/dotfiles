@@ -1,37 +1,34 @@
-# Dotfiles — Flotte Arch Linux / Hyprland
+# Goal
+l'objectif est de construire une distribution personnalisée. Ton role est d'implémenter de façon claire et intelligente les features que je te demande.
 
-## Contexte
+# Workflow
 
-Ce repo contient la configuration système de toute la flotte (ordinateurs perso + homelab), en cours de migration vers Arch Linux. Direction artistique commune inspirée de Dune : moderne, épurée, finition "Apple-like". Chaque machine est personnalisée à partir d'un wallpaper propre, d'où sont tirés des couleurs automatiquement via pywal ou autre.
-**Machine pilote : `arrakis-core`** (laptop principal). C'est la référence de toute la flotte : tout ce qui est validé ici est ensuite dupliqué/adapté sur les autres machines.
+Avant de mettre en œuvre un changement important :
 
-## Architecture du repo
+1. Comprends l’implémentation existante.
+2. Identifie les dépendances.
+3. Propose un plan.
+4. Récupère la documentation la plus moderne des outils employés via Context7
+5. Mets en œuvre de manière incrémentale.
+6. Exécute les tests.
+7. Exécute le lint/typecheck.
+8. Vérifie le résultat.
 
-```
-common/            config partagée par toutes les machines (Hyprland, waybar, rofi, kitty, scripts)
-hosts/<machine>/   overrides spécifiques à une machine (couleurs, résolution, wallpaper, monitors)
-theme/             wallpapers 
-install.sh         bootstrap pour déployer sur une nouvelle machine (symlink common + host)
-```
+Après avoir mis en oeuvre un changement important : 
 
-## Stack
+1. Lance un audit cyber, modèle de donnée, accessibilité et commentaires.
 
-Arch Linux, Hyprland (Wayland), waybar, rofi/wofi, terminal zsh, pacman/yay pour les paquets, systemd user services pour l'automatisation.
+# Choix Technologiques
+## Tech Stack
+- Arch Linux
+- Hyprland
+- pour tout le reste le choix est ouvert et me revient. à chaque brique je veux plusieurs propositions.
 
-## Règles de sécurité — IMPORTANT
+## Ton interlocuteur
+Je suis novice sur les technos employées il faut interagir avec pedagogie afin que j'apprenne et me dire comment tester. tutoiement privilégié.
 
-- Ne jamais exécuter `pacman -S`, `pacman -R*`, `systemctl` (start/stop/restart/enable/disable), ou toute commande modifiant le système en dehors de `$HOME`, sans validation explicite.
-- Toujours proposer un plan avant un changement touchant une session Hyprland active (risque de crash du WM en cours d'usage).
-- Avant d'éditer un fichier de config critique (`hyprland.conf`, config waybar...), expliquer le changement et pourquoi.
-- Les scripts d'installation doivent être idempotents, commentés, et testables sans tout casser.
 
-## Conventions
+# Règles
+1. gère le git pour garder une version en ligne à chaque fois
 
-- Nommage des machines : Ce n'est pas toi qui t'en occupes.
-- Commits : conventionnels (`feat`, `fix`, `refactor`, `docs`) + scope (`hypr`, `waybar`, `theme`, `scripts`...).
-- Toute nouvelle feature est validée sur `arrakis-core` avant duplication sur le reste de la flotte.
-- chaque feature est aussi documentée sur le readme.md
-
-## Objectif actuel
-
-Livrer un workspace Hyprland abouti sur `arrakis-core` (modulaire, sécurisé, ergonomique, intelligent, joli, scalable) comme pilote.
+2. J'utilise la session linux sur laquelle tu travailles et je review ton travail en temps réel. Si des états changent sans que tu ne fasses rien(fermé, ouvert, micro etc) c'est normal. Si j'observe des changements anormaux je te préviens.
