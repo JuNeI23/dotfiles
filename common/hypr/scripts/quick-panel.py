@@ -4,6 +4,7 @@
     quick-panel.py sound        bascule le panneau son (sortie + entrée)
     quick-panel.py brightness   bascule le panneau luminosité
     quick-panel.py bluetooth    bascule le panneau bluetooth
+    quick-panel.py wifi         bascule le panneau wifi
     quick-panel.py power        bascule le panneau des profils d'énergie
     quick-panel.py osd          affiche l'OSD du dernier contrôle demandé
     quick-panel.py <mode> --daemon
@@ -88,10 +89,10 @@ def parse_mode() -> str:
 
 _MODE = parse_mode()
 
-if _MODE not in ("sound", "brightness", "bluetooth", "power", "osd"):
+if _MODE not in ("sound", "brightness", "bluetooth", "wifi", "power", "osd"):
     print(
         f"usage: {Path(sys.argv[0]).name} "
-        "[sound|brightness|bluetooth|power|osd] [--daemon]",
+        "[sound|brightness|bluetooth|wifi|power|osd] [--daemon]",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -174,6 +175,10 @@ ICON_DOT = "\U000f09de"                                  # circle-medium
 ICON_BT = "\U000f00af"                                   # bluetooth
 ICON_BT_ON = "\U000f00b1"                                # bluetooth-connect
 ICON_BT_OFF = "\U000f00b2"                               # bluetooth-off
+ICON_WIFI = ["\U000f091f", "\U000f0922", "\U000f0925", "\U000f0928"]  # wifi-strength-1..4
+ICON_WIFI_NONE = "\U000f092f"                            # wifi-strength-outline
+ICON_WIFI_OFF = "\U000f092d"                             # wifi-strength-off
+ICON_LOCK = "\U000f033e"                                 # lock
 ICON_MOON = "\U000f0594"                                 # weather-night
 
 # ── Filtre lumière bleue (hyprsunset) ─────────────────────────────────
@@ -223,6 +228,18 @@ BT_TIMEOUT = 0.8
 # défile plutôt que d'étirer le panneau. À recalculer si `button.device` change
 # de hauteur, sinon la liste coupe une ligne en deux.
 BT_FOUND_MAX_H = 105
+
+# Plafond de la liste des réseaux : 8 lignes de 21px. Une cinquantaine de
+# réseaux sont visibles d'ici, le panneau ne peut pas les étaler.
+WIFI_LIST_MAX_H = 168
+
+# Temps accordé à `nmcli -w` pour aboutir une connexion. Association,
+# poignée de main WPA et DHCP prennent couramment 5 à 10 s ; au-delà de 25,
+# c'est que ça n'arrivera pas.
+WIFI_CONNECT_WAIT = 25
+
+# Fichier de passage du mot de passe vers nmcli (voir `connect_new`).
+WIFI_SECRET = RUNTIME / "quick-panel-wifi.secret"
 
 # Repli si pywal n'a jamais tourné.
 FALLBACK_COLORS = """
@@ -437,6 +454,50 @@ button.device.hot {
 
 .device-name.current {
     color: #f5f5f7;
+}
+
+/* Glyphes de droite d'une ligne réseau (cadenas, signal) : même taille et
+   même gris que le nom, blanc quand la ligne est le réseau en usage.
+   min-width : le cadenas garde sa place même absent, pour que les barres
+   de signal forment une colonne. */
+.net-glyph {
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 12px;
+    color: alpha(#f5f5f7, 0.62);
+    min-width: 12px;
+}
+
+.net-glyph.current {
+    color: #f5f5f7;
+}
+
+/* Champ de mot de passe, glissé sous la ligne du réseau cliqué. Même
+   hauteur qu'une ligne, retrait de 18px comme les notes (au niveau du nom),
+   fond à peine plus clair que le panneau : c'est une ligne qui s'ouvre,
+   pas une boîte de dialogue. Toute la décoration Adwaita est retirée, comme
+   pour les boutons. */
+entry.secret {
+    min-height: 21px;
+    padding: 0 6px;
+    margin: 2px 4px 2px 18px;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    border-radius: 6px;
+    background-image: none;
+    background-color: alpha(#f5f5f7, 0.10);
+    color: #f5f5f7;
+    caret-color: #f5f5f7;
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 12px;
+}
+
+entry.secret:focus-within {
+    background-color: alpha(#f5f5f7, 0.16);
+}
+
+entry.secret > text > placeholder {
+    color: alpha(#f5f5f7, 0.40);
 }
 
 /* Les « − » et « + » du réglage des heures empruntent la boîte du chevron
@@ -1628,6 +1689,446 @@ class BluetoothPanel(Gtk.Box):
             self.found_list.append(row)
 
 
+# ── Panneau wifi (NetworkManager) ─────────────────────────────────────
+
+# En mode terse (`-t`), nmcli sépare les champs par des deux-points et échappe
+# ceux qui appartiennent à une valeur (`\:`) — un SSID peut en contenir. On
+# coupe donc sur les deux-points nus, puis on retire l'échappement.
+_NM_SPLIT_RE = re.compile(r"(?<!\\):")
+
+
+def nm_fields(line: str) -> list[str]:
+    return [field.replace("\\:", ":") for field in _NM_SPLIT_RE.split(line.strip())]
+
+
+def wifi_radio() -> bool | None:
+    """État de la radio, ou None si NetworkManager ne répond pas.
+
+    Même troisième état que `bt_powered()`, pour la même raison : sans lui,
+    un service arrêté s'afficherait comme un wifi éteint qu'un clic sur le
+    glyphe prétendrait pouvoir rallumer."""
+    out = run("nmcli", "-t", "radio", "wifi")
+    if out not in ("enabled", "disabled"):
+        return None
+    return out == "enabled"
+
+
+def wifi_profiles() -> dict[str, str]:
+    """SSID → nom du profil, pour les réseaux enregistrés.
+
+    Le nom d'un profil n'est pas toujours le SSID : NetworkManager suffixe
+    (« Iphone_Nicolas 1 ») quand le nom est déjà pris, et c'est le nom qu'il
+    faut donner à `con up`. Deux commandes et non une par profil : `con show`
+    accepte plusieurs noms d'un coup, le coût reste constant."""
+    names = [
+        fields[0]
+        for fields in map(nm_fields, run("nmcli", "-t", "-f", "NAME,TYPE", "con", "show").splitlines())
+        if len(fields) == 2 and fields[1] == "802-11-wireless"
+    ]
+    if not names:
+        return {}
+    profiles: dict[str, str] = {}
+    name = ""
+    for line in run(
+        "nmcli", "-t", "-f", "connection.id,802-11-wireless.ssid", "con", "show", *names
+    ).splitlines():
+        fields = nm_fields(line)
+        if len(fields) != 2:
+            continue
+        if fields[0] == "connection.id":
+            name = fields[1]
+        elif fields[0] == "802-11-wireless.ssid":
+            profiles[fields[1]] = name
+    return profiles
+
+
+def wifi_networks() -> list[tuple[str, int, str, bool]]:
+    """Réseaux à portée : (ssid, signal, sécurité, en usage).
+
+    Un même SSID diffusé par plusieurs bornes revient plusieurs fois — mesuré
+    ici, « WIFI_ILO » à 64 puis à 59. On ne garde que la plus forte, ou celle
+    en usage : la liste parle de réseaux, pas de bornes. Les réseaux sans nom
+    (cachés) sont écartés, on ne peut pas cliquer sur du vide.
+
+    `--rescan no` : lire ce que NetworkManager sait déjà, sans le bloquer sur
+    une nouvelle recherche. Celle-ci est lancée à part, à l'ouverture."""
+    best: dict[str, tuple[str, int, str, bool]] = {}
+    for line in run(
+        "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"
+    ).splitlines():
+        fields = nm_fields(line)
+        if len(fields) != 4 or not fields[1]:
+            continue
+        in_use, ssid, signal, security = fields
+        entry = (ssid, int(signal or 0), security, in_use == "*")
+        prev = best.get(ssid)
+        if prev is None or entry[3] or (not prev[3] and entry[1] > prev[1]):
+            best[ssid] = entry
+    return list(best.values())
+
+
+def wifi_key_mgmt(security: str) -> str:
+    """Gestion de clé à déclarer pour un nouveau profil.
+
+    WPA3 seul impose SAE ; tout le reste (WPA2, WPA1/WPA2, WPA2/WPA3 en mode
+    transition) passe par une clé partagée classique."""
+    return "sae" if security.strip() == "WPA3" else "wpa-psk"
+
+
+class WifiPanel(Gtk.Box):
+    """Radio, réseaux à portée, connexion en un clic.
+
+    Même charpente que `BluetoothPanel` — glyphe d'alimentation en tête, lignes
+    d'appareils dessous — mais une seule liste et pas de chevron : la
+    recherche part toute seule à l'ouverture, et les réseaux enregistrés sont
+    simplement classés avant les autres. Le cadenas ne marque pas « sécurisé »
+    mais « un mot de passe te sera demandé » : un réseau enregistré n'en porte
+    pas, puisqu'un clic suffit. Le panneau dit ce que le clic va faire.
+
+    Le mot de passe se saisit dans le panneau, sous la ligne du réseau : pas de
+    fenêtre à part. Tant que le champ est là, la surface reste ouverte même si
+    le pointeur en sort — on ne tape pas un mot de passe la souris immobile."""
+
+    def __init__(self, on_release):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Appelé quand la saisie se referme : c'est l'application qui sait si
+        # le pointeur est encore là, et donc s'il faut réarmer la fermeture.
+        self.on_release = on_release
+        self.busy: set[str] = set()
+        self.shown: tuple | None = None
+        self.rows_by_ssid: dict[str, Gtk.Button] = {}
+        self.entry_ssid: str | None = None
+        self.entry_security = ""
+
+        self.icon = Gtk.Label(label=ICON_WIFI_NONE)
+        self.icon.add_css_class("glyph")
+        self.power = Gtk.Button(child=self.icon)
+        self.power.add_css_class("flat")
+        self.power.add_css_class("icon")
+        self.power.set_valign(Gtk.Align.CENTER)
+        self.power.connect("clicked", self.on_power)
+        make_pointer_only(self.power)
+        track_hover(self.power)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        head.append(self.power)
+        head.set_size_request(-1, 22)
+
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # Une cinquantaine de réseaux visibles depuis un appartement : la
+        # liste défile au-delà de quelques lignes, comme celle du bluetooth.
+        # EXTERNAL et non AUTOMATIC : la molette fait défiler, mais aucune
+        # barre n'est dessinée. Celle d'Adwaita se pose en surimpression sur
+        # le bord droit, c'est-à-dire sur la colonne des glyphes de signal.
+        scroller = Gtk.ScrolledWindow(child=self.list)
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_max_content_height(WIFI_LIST_MAX_H)
+
+        # Le champ est construit une fois et déplacé sous la ligne cliquée :
+        # le recréer à chaque demande perdrait le focus et le texte en cours.
+        self.entry = Gtk.PasswordEntry()
+        self.entry.add_css_class("secret")
+        self.entry.set_property("placeholder-text", "mot de passe")
+        self.entry.connect("activate", self.on_entry_activate)
+        keys = Gtk.EventControllerKey()
+        # Échap sur le champ annule la saisie et s'arrête là. Sans ce
+        # contrôleur, la touche remonterait jusqu'à la fenêtre et fermerait
+        # tout le panneau au premier appui.
+        keys.connect(
+            "key-pressed",
+            lambda _c, keyval, *_: (self.close_entry(), True)[1]
+            if keyval == Gdk.KEY_Escape
+            else False,
+        )
+        self.entry.add_controller(keys)
+        self.reveal = Gtk.Revealer(child=self.entry)
+        self.reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.reveal.set_transition_duration(ANIM_MS)
+
+        self.append(head)
+        self.append(scroller)
+        self.refresh()
+
+    # -- État -------------------------------------------------------------
+
+    def read_state(self) -> tuple:
+        """Instantané comparable : (radio, ((ssid, niveau, sécurité, en usage, profil), …)).
+
+        Le signal est ramené à quatre niveaux — ceux des glyphes — avant la
+        comparaison : à un pour cent près il bouge en permanence, et la liste
+        se reconstruirait sous le curseur à chaque seconde."""
+        radio = wifi_radio()
+        if not radio:
+            return (radio, ())
+        profiles = wifi_profiles()
+        networks = [
+            (ssid, min(3, signal // 25), security, in_use, profiles.get(ssid))
+            for ssid, signal, security, in_use in wifi_networks()
+        ]
+        # En usage, puis enregistrés, puis les autres — et par signal décroissant
+        # à l'intérieur de chaque groupe : ce qu'on est le plus susceptible de
+        # vouloir cliquer est en haut.
+        networks.sort(key=lambda n: (not n[3], n[4] is None, -n[1], n[0].lower()))
+        return (radio, tuple(networks))
+
+    def refresh(self) -> None:
+        # Gelé pendant une saisie ou une connexion : reconstruire la liste
+        # retirerait le champ sous les doigts, ou dégriserait une ligne dont
+        # l'action n'est pas finie.
+        if self.entry_ssid is not None or self.busy:
+            return
+        state = self.read_state()
+        if state != self.shown:
+            self.shown = state
+            self.rebuild(state)
+
+    def rebuild(self, state: tuple) -> None:
+        radio, networks = state
+        clear_children(self.list)
+        self.rows_by_ssid.clear()
+
+        if radio is None:
+            self.set_icon(ICON_WIFI_OFF, off=True)
+            self.list.append(note_row("NetworkManager arrêté"))
+            return
+        if not radio:
+            self.set_icon(ICON_WIFI_OFF, off=True)
+            self.list.append(note_row("wifi éteint"))
+            return
+
+        current = next((n for n in networks if n[3]), None)
+        self.set_icon(ICON_WIFI[current[1]] if current else ICON_WIFI_NONE, off=False)
+        if not networks:
+            self.list.append(note_row("aucun réseau à portée"))
+            return
+        for ssid, level, security, in_use, profile in networks:
+            row = self.network_row(ssid, level, security, in_use, profile)
+            row.set_sensitive(ssid not in self.busy)
+            self.rows_by_ssid[ssid] = row
+            self.list.append(row)
+
+    def network_row(self, ssid: str, level: int, security: str, in_use: bool, profile) -> Gtk.Button:
+        """Une ligne réseau : point, nom, cadenas éventuel, barres de signal.
+
+        Variante de `device_row()` avec deux glyphes à droite. Le cadenas garde
+        sa place même absent, pour que les barres de signal forment une colonne."""
+        dot = Gtk.Label(label=ICON_DOT if in_use else "")
+        dot.add_css_class("device-dot")
+
+        name = Gtk.Label(label=ssid, xalign=0.0)
+        name.add_css_class("device-name")
+        name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        name.set_hexpand(True)
+
+        lock = Gtk.Label(label=ICON_LOCK if security and profile is None else "")
+        lock.add_css_class("net-glyph")
+        bars = Gtk.Label(label=ICON_WIFI[level])
+        bars.add_css_class("net-glyph")
+        if in_use:
+            for label in (name, lock, bars):
+                label.add_css_class("current")
+
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        for widget in (dot, name, lock, bars):
+            content.append(widget)
+
+        button = Gtk.Button(child=content)
+        button.add_css_class("flat")
+        button.add_css_class("device")
+        button.connect(
+            "clicked", lambda _b: self.on_network(ssid, security, in_use, profile)
+        )
+        make_pointer_only(button)
+        track_hover(button)
+
+        if profile is not None:
+            # Clic droit : oublier. Indispensable pour corriger un mot de passe
+            # mémorisé de travers — sans ça, chaque clic rejouerait le mauvais.
+            forget = Gtk.GestureClick()
+            forget.set_button(Gdk.BUTTON_SECONDARY)
+            forget.connect("pressed", lambda *_: self.on_forget(ssid, profile))
+            button.add_controller(forget)
+        return button
+
+    def set_icon(self, glyph: str, off: bool) -> None:
+        self.icon.set_text(glyph)
+        if off:
+            self.icon.add_css_class("off")
+        else:
+            self.icon.remove_css_class("off")
+
+    # -- Actions ----------------------------------------------------------
+
+    def on_power(self, _button: Gtk.Button) -> None:
+        radio = self.shown[0] if self.shown else None
+        if radio is None:
+            return                      # service arrêté : rien à commander
+        run_async(
+            ["nmcli", "radio", "wifi", "off" if radio else "on"],
+            done=lambda _ok: self.invalidate(),
+        )
+
+    def on_network(self, ssid: str, security: str, in_use: bool, profile) -> None:
+        if ssid in self.busy:
+            return
+        if in_use:
+            self.start(ssid, ["nmcli", "con", "down", "id", profile or ssid])
+        elif profile is not None:
+            self.start(ssid, ["nmcli", "-w", str(WIFI_CONNECT_WAIT), "con", "up", "id", profile])
+        elif "802.1X" in security:
+            # Réseau d'entreprise : identifiant, certificat, méthode EAP… un
+            # clic ne peut pas suffire, l'éditeur complet prend le relais.
+            run_async(["nm-connection-editor"])
+        elif not security:
+            self.start(
+                ssid, ["nmcli", "-w", str(WIFI_CONNECT_WAIT), "dev", "wifi", "connect", ssid]
+            )
+        else:
+            self.open_entry(ssid, security)
+
+    def on_forget(self, ssid: str, profile: str) -> None:
+        self.start(ssid, ["nmcli", "con", "delete", "id", profile])
+
+    def start(self, ssid: str, args: list[str], done=None) -> None:
+        """Lance une action sur un réseau, sa ligne grisée jusqu'au résultat."""
+        self.busy.add(ssid)
+        if self.shown is not None:
+            self.rebuild(self.shown)
+
+        def on_done(ok: bool) -> None:
+            if done is not None:
+                done(ok)
+            else:
+                self.release(ssid)
+
+        run_async(args, done=on_done)
+
+    def release(self, ssid: str) -> None:
+        self.busy.discard(ssid)
+        self.invalidate()
+
+    def invalidate(self) -> None:
+        """Force la prochaine lecture à reconstruire, état identique ou non."""
+        self.shown = None
+        self.refresh()
+
+    # -- Mot de passe -----------------------------------------------------
+
+    def open_entry(self, ssid: str, security: str, refused: bool = False) -> None:
+        row = self.rows_by_ssid.get(ssid)
+        if row is None:
+            return                      # le réseau a disparu entre-temps
+        if self.entry_ssid is not None:
+            self.list.remove(self.reveal)
+        self.entry_ssid = ssid
+        self.entry_security = security
+        self.entry.set_text("")
+        self.entry.set_property(
+            "placeholder-text", "mot de passe refusé" if refused else "mot de passe"
+        )
+        # Replié hors de l'arbre — donc sans animation — puis inséré et déplié :
+        # c'est ce qui donne le glissement à chaque ouverture, et pas seulement
+        # à la première.
+        self.reveal.set_reveal_child(False)
+        self.list.insert_child_after(self.reveal, row)
+        self.reveal.set_reveal_child(True)
+        self.entry.grab_focus()
+
+    def close_entry(self, notify: bool = True) -> None:
+        if self.entry_ssid is None:
+            return
+        self.entry_ssid = None
+        self.entry.set_text("")
+        self.list.remove(self.reveal)
+        if notify:
+            self.on_release()
+        self.invalidate()
+
+    def on_entry_activate(self, _entry) -> None:
+        ssid, security = self.entry_ssid, self.entry_security
+        secret = self.entry.get_text()
+        if ssid is None or not secret:
+            return
+        # Marqué occupé AVANT de refermer le champ : la reconstruction qui suit
+        # doit déjà griser la ligne.
+        self.busy.add(ssid)
+        self.close_entry()
+        if self.shown is not None:
+            self.rebuild(self.shown)
+        self.connect_new(ssid, security, secret)
+
+    def connect_new(self, ssid: str, security: str, secret: str) -> None:
+        """Crée le profil puis l'active, le secret passant par un fichier.
+
+        Jamais sur la ligne de commande : `/proc/<pid>/cmdline` est lisible par
+        tout processus de la machine, et `nmcli -w` vit plusieurs secondes.
+        Le fichier est créé en 0600 dans XDG_RUNTIME_DIR — tmpfs privé à la
+        session — et effacé dès que nmcli a rendu la main.
+
+        À l'échec, le profil est supprimé : nmcli le laisse derrière lui, et
+        le réseau réapparaîtrait « enregistré » avec un mauvais secret, chaque
+        clic échouant alors en silence. On redemande plutôt le mot de passe."""
+        try:
+            fd = os.open(WIFI_SECRET, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                handle.write(f"802-11-wireless-security.psk:{secret}\n")
+        except OSError:
+            self.release(ssid)
+            return
+
+        def on_up(ok: bool) -> None:
+            WIFI_SECRET.unlink(missing_ok=True)
+            if ok:
+                self.release(ssid)
+                return
+            run_async(
+                ["nmcli", "con", "delete", "id", ssid],
+                done=lambda _ok: self.refused(ssid, security),
+            )
+
+        def on_added(ok: bool) -> None:
+            if not ok:
+                WIFI_SECRET.unlink(missing_ok=True)
+                self.release(ssid)
+                return
+            run_async(
+                ["nmcli", "-w", str(WIFI_CONNECT_WAIT), "con", "up", "id", ssid,
+                 "passwd-file", str(WIFI_SECRET)],
+                done=on_up,
+            )
+
+        run_async(
+            ["nmcli", "con", "add", "type", "wifi", "con-name", ssid, "ssid", ssid,
+             "wifi-sec.key-mgmt", wifi_key_mgmt(security)],
+            done=on_added,
+        )
+
+    def refused(self, ssid: str, security: str) -> None:
+        self.release(ssid)
+        # Panneau déjà refermé : rien à rouvrir, le réseau se représentera
+        # simplement comme inconnu au prochain clic.
+        if self.get_mapped():
+            self.open_entry(ssid, security, refused=True)
+
+    # -- Crochets de l'application ----------------------------------------
+
+    def keep_open(self) -> bool:
+        return self.entry_ssid is not None
+
+    def on_open(self) -> None:
+        # Recherche relancée à chaque ouverture, sans attendre son résultat :
+        # NetworkManager met sa liste à jour au fil de l'eau et la
+        # resynchronisation à la seconde la ramasse. Refusée si la précédente
+        # est trop récente — sans conséquence, la liste est alors déjà fraîche.
+        run_async(["nmcli", "dev", "wifi", "rescan"])
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Appelé à la fermeture du panneau : une saisie ne lui survit pas."""
+        if not expanded:
+            self.close_entry(notify=False)
+
+
 # ── Profils d'énergie (power-profiles-daemon) ─────────────────────────
 
 # Ordre d'affichage : du plus sobre au plus gourmand. `powerprofilesctl list`
@@ -1735,6 +2236,10 @@ class QuickPanel(Gtk.Application):
         self.close_timer = 0
         self.sync_timer = 0
         self.entered = False
+        # Pointeur actuellement sur la surface. `entered` dit s'il y est déjà
+        # venu ; celui-ci dit s'il y est encore — c'est ce qu'il faut savoir
+        # quand une saisie se referme pour décider si le panneau doit suivre.
+        self.inside = False
         self.osd_rows: dict = {}
         self.rows: list = []
         # Filtre lumière bleue : présent seulement en mode luminosité.
@@ -1783,6 +2288,9 @@ class QuickPanel(Gtk.Application):
             # d'appareils, et deux surfaces de largeurs différentes sous la
             # même pastille se remarquent.
             self.rows = [BluetoothPanel()]
+            width = 280
+        elif self.mode == "wifi":
+            self.rows = [WifiPanel(self.on_row_release)]
             width = 280
         elif self.mode == "power":
             # Trois libellés courts tiendraient dans bien moins, mais les quatre
@@ -1913,6 +2421,9 @@ class QuickPanel(Gtk.Application):
         self.win.present()
         for row in self.rows:
             row.refresh()
+            on_open = getattr(row, "on_open", None)
+            if on_open is not None:
+                on_open()
         # Ne resynchroniser que panneau ouvert : inutile de sonder wpctl en
         # permanence pendant que le démon dort.
         if not self.sync_timer:
@@ -2001,11 +2512,13 @@ class QuickPanel(Gtk.Application):
 
     def on_enter(self, *_args) -> None:
         self.entered = True
+        self.inside = True
         self.cancel_close()
 
     def on_leave(self, *_args) -> None:
         # Un « leave » avant tout « enter » vient du pointeur qui se trouve
         # ailleurs au moment où la surface apparaît : il ne doit rien fermer.
+        self.inside = False
         if not self.entered:
             return
         self.cancel_close()
@@ -2013,8 +2526,19 @@ class QuickPanel(Gtk.Application):
 
     def on_close_timeout(self) -> bool:
         self.close_timer = 0
+        # Une saisie en cours retient la surface : on ne tape pas un mot de
+        # passe en gardant la souris dessus. La fermeture sera réarmée quand
+        # la ligne rendra la main (`on_row_release`).
+        if any(getattr(row, "keep_open", lambda: False)() for row in self.rows):
+            return GLib.SOURCE_REMOVE
         self.hide_panel()
         return GLib.SOURCE_REMOVE
+
+    def on_row_release(self) -> None:
+        """Une ligne a fini de retenir le panneau : pointeur parti, on referme."""
+        if not self.inside:
+            self.cancel_close()
+            self.close_timer = GLib.timeout_add(CLOSE_DELAY_MS, self.on_close_timeout)
 
     def cancel_close(self) -> None:
         if self.close_timer:

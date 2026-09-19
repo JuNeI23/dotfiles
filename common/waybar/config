@@ -31,7 +31,8 @@
     "format-linked": "󰤢",
     "format-disconnected": "󰖪",
     "tooltip": false,
-    "on-click": "nm-connection-editor"
+    "on-click": "/home/duke-junei/.config/hypr/scripts/quick-panel.py wifi",
+    "on-click-right": "nm-connection-editor"
   },
   "custom/brightness": {
     "format": "󰖨",
