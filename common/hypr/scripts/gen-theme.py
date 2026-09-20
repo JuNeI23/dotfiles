@@ -8,6 +8,9 @@ Appelé par set-wallpaper.sh juste après `wal`. Lit ~/.cache/wal/colors.json et
     colors-qt6ct.conf     schéma de couleurs qt6ct
     colors-hyprlock.conf  variables hyprlang pour l'écran de verrouillage
 
+et met à jour `workbench.colorCustomizations` dans le settings.json de VSCodium,
+qui le surveille et se recolore à chaud.
+
 Pourquoi un script plutôt que des templates pywal
 -------------------------------------------------
 Les templates pywal ne savent que substituer : ils ne peuvent pas *choisir*.
@@ -25,6 +28,7 @@ import sys
 from pathlib import Path
 
 CACHE = Path.home() / ".cache" / "wal"
+VSCODIUM_SETTINGS = Path.home() / ".config" / "VSCodium" / "User" / "settings.json"
 
 LIGHT_TEXT = "#f5f5f7"
 DARK_TEXT = "#12100f"
@@ -54,6 +58,12 @@ def text_on(hex_color):
     r, g, b = (channel(c) for c in rgb(hex_color))
     luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
     return DARK_TEXT if luminance > 0.179 else LIGHT_TEXT
+
+
+def mix(a, b, t):
+    """Même rôle que mix() en CSS GTK : a tiré vers b d'une fraction t."""
+    ra, rb = rgb(a), rgb(b)
+    return "#" + "".join(f"{round((x + (y - x) * t) * 255):02x}" for x, y in zip(ra, rb))
 
 
 def load():
@@ -128,6 +138,94 @@ $wal_accent_soft = {rgba(accent, '66')}
 """)
 
 
+def write_vscodium(special, colors, accent, accent_fg, dim):
+    """Recolore l'habillage de VSCodium, pas la coloration syntaxique.
+
+    Une palette pywal est tirée d'une image : cinq rouges sombres sur un
+    wallpaper Dune. Ça habille une fenêtre, ça ne distingue pas un mot-clé
+    d'une chaîne. Le thème de code reste celui de l'éditeur ; seuls les plans
+    (fond, barres, onglets, listes) et l'accent suivent le wallpaper, avec les
+    mêmes rapports de mix() que gtk.css.
+
+    Le fichier est réécrit en gardant tout le reste : VS Code accepte les
+    commentaires (JSONC) mais nous non — un settings.json commenté est laissé
+    intact, avec un message, plutôt qu'écrasé."""
+    bg, fg = special["background"], special["foreground"]
+    view, header, popover = mix(bg, fg, 0.03), mix(bg, fg, 0.07), mix(bg, fg, 0.09)
+    border = mix(bg, fg, 0.16)
+    theme = {
+        "focusBorder": accent,
+        "editor.background": view,
+        "editor.foreground": fg,
+        "editor.lineHighlightBackground": header,
+        "editor.selectionBackground": accent + "66",
+        "editorCursor.foreground": fg,
+        "editorLineNumber.foreground": dim,
+        "editorLineNumber.activeForeground": fg,
+        "editorGroup.border": border,
+        "editorGroupHeader.tabsBackground": bg,
+        "editorWidget.background": popover,
+        "tab.activeBackground": view,
+        "tab.inactiveBackground": bg,
+        "tab.activeForeground": fg,
+        "tab.inactiveForeground": dim,
+        "tab.border": bg,
+        "tab.activeBorderTop": accent,
+        "activityBar.background": bg,
+        "activityBar.foreground": fg,
+        "activityBar.inactiveForeground": dim,
+        "activityBar.border": border,
+        "activityBarBadge.background": accent,
+        "activityBarBadge.foreground": accent_fg,
+        "sideBar.background": bg,
+        "sideBar.foreground": fg,
+        "sideBar.border": border,
+        "sideBarSectionHeader.background": bg,
+        "list.hoverBackground": header,
+        "list.activeSelectionBackground": accent,
+        "list.activeSelectionForeground": accent_fg,
+        "list.inactiveSelectionBackground": popover,
+        "titleBar.activeBackground": bg,
+        "titleBar.activeForeground": fg,
+        "titleBar.inactiveBackground": bg,
+        "titleBar.inactiveForeground": dim,
+        "titleBar.border": border,
+        "statusBar.background": bg,
+        "statusBar.foreground": fg,
+        "statusBar.noFolderBackground": bg,
+        "statusBar.border": border,
+        "statusBarItem.remoteBackground": accent,
+        "statusBarItem.remoteForeground": accent_fg,
+        "panel.background": bg,
+        "panel.border": border,
+        "panelTitle.activeBorder": accent,
+        "terminal.background": bg,
+        "input.background": popover,
+        "input.border": border,
+        "input.placeholderForeground": dim,
+        "dropdown.background": popover,
+        "dropdown.border": border,
+        "quickInput.background": popover,
+        "widget.border": border,
+        "button.background": accent,
+        "button.foreground": accent_fg,
+        "button.hoverBackground": mix(accent, fg, 0.15),
+        "badge.background": accent,
+        "badge.foreground": accent_fg,
+        "progressBar.background": accent,
+        "textLink.foreground": accent,
+        "scrollbarSlider.background": dim + "66",
+    }
+    try:
+        settings = json.loads(VSCODIUM_SETTINGS.read_text()) if VSCODIUM_SETTINGS.exists() else {}
+    except ValueError:
+        print("gen-theme: settings.json de VSCodium illisible, laissé tel quel", file=sys.stderr)
+        return
+    settings["workbench.colorCustomizations"] = theme
+    VSCODIUM_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    VSCODIUM_SETTINGS.write_text(json.dumps(settings, indent=4, ensure_ascii=False) + "\n")
+
+
 def main():
     try:
         special, colors, accent = load()
@@ -140,6 +238,7 @@ def main():
     write_gtk(special, colors, accent, accent_fg, dim)
     write_qt(special, colors, accent, accent_fg, dim)
     write_hyprlock(special, colors, accent, accent_fg, dim)
+    write_vscodium(special, colors, accent, accent_fg, dim)
 
     if "--verbose" in sys.argv:
         print(f"accent retenu : {accent} (vivacité {vividness(accent):.2f}), texte {accent_fg}")
